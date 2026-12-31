@@ -30,12 +30,17 @@
 - [功能](#功能)
 - [内置 DLL 注入面板](#内置-dll-注入面板)
 - [广播窗口控制（BroadcastCtrl.dll v2）](#广播窗口控制broadcastctrldll-v2)
+- [隐藏窗口 / 反截屏（HideCapture.dll）](#隐藏窗口--反截屏hidecapturedll)
+- [进程创建拦截与审批（BlockCreateProc.dll / ProcAlert.dll）](#进程创建拦截与审批blockcreateprocdll--procalertdll)
+- [输入相关（UnlockInput.dll / InputGuard.dll）](#输入相关unlockinputdll--inputguarddll)
+- [禁止结束进程（BlockKill.dll）](#禁止结束进程blockkilldll)
 - [自动退出黑屏（黑屏窗口化 + BlackGuard）](#自动退出黑屏黑屏窗口化--blackguard)
-- [Z 序置顶：运行时 UIAccess](#z-序置顶运行时-uiaaccess)
+- [Z 序置顶：运行时 UIAccess](#z-序置顶运行时-uiaccess)
 - [使用教程](#使用教程)
 - [构建](#构建)
 - [目录结构](#目录结构)
 - [附录](#附录)
+- [与上游主仓库的关系](#与上游主仓库的关系)
 - [致谢与署名](#致谢与署名)
 
 ---
@@ -53,9 +58,16 @@
 
 ### 此前改动（v1.3.2-Seal）
 
-- 内置 7 个 32 位注入 DLL，默认全开，仅注入 `StudentMain.exe`，极域重启后自动补注入。
-- 自动退出黑屏：黑屏窗口改成可拖动 / 缩放 / 最小化的普通窗口（非全屏、非置顶），Esc 在窗口化与全屏置顶间切换，进程内 BlackGuard 拦截应用反复拉回全屏。
-- 运行时 UIAccess 令牌置顶：去掉 `uiAccess=true` 清单、自签名与 `Program Files` 部署，exe 放任意位置直接运行。
+- **内置 7 个 32 位 DLL 注入模块**（默认全开，仅注入学生端 `StudentMain.exe`，极域重启后自动补注入，勾选/取消即注入/卸载）：
+  - `BroadcastCtrl.dll` —— 广播窗口控制 + 黑屏窗口进程内保护（详见下文 v2 重写）
+  - `HideCapture.dll` —— **隐藏窗口 / 反截屏**：让极域截屏只能截到桌面（壁纸 + 桌面图标 + 任务栏），不是黑屏也不是让截屏失败（详见下文）
+  - `ProcAlert.dll` —— 极域创建进程前弹置顶审批框（来源 API / 程序 / 命令行 / 工作目录 / PID），带洪泛熔断
+  - `BlockCreateProc.dll` —— 直接禁止极域创建任何新进程
+  - `UnlockInput.dll` —— 进程内解除极域输入锁（`BlockInput` / `ClipCursor` / 禁装钩子）
+  - `InputGuard.dll` —— 丢弃教师端 `SendInput` / `mouse_event` / `keybd_event` 合成输入（原 AntiMonitor 拆分，去掉取屏拦截）
+  - `BlockKill.dll` —— 防杀：拦截 `TerminateProcess` 与带 `PROCESS_TERMINATE` 的 `OpenProcess`
+- **自动退出黑屏**：黑屏窗口改成可拖动 / 缩放 / 最小化的普通窗口（非全屏、非置顶），内容随窗口等比缩放，Esc 在窗口化与全屏置顶间切换，进程内 BlackGuard 拦截应用反复拉回全屏，工具包 40ms 兜底。
+- **运行时 UIAccess 令牌置顶**：去掉 `uiAccess=true` 清单、自签名与 `Program Files` 部署，exe 放任意位置直接运行，Win8+ 自动进入 `ZBID_UIACCESS` 最高 Z 序分层。
 
 ---
 
@@ -83,7 +95,9 @@
 ### 安全保护
 
 - **防杀进程**：启动即开启，任务管理器无法结束（可能会偶遇界面应用主界面会被闪杀，目前还未排查到原因）
-- **全面防截屏**：主界面、悬浮窗、弹窗、右键菜单均对教师端监控不可见
+- **全面防截屏**：主界面、悬浮窗、弹窗、右键菜单均对教师端监控不可见（窗口级 `WDA_EXCLUDEFROMCAPTURE`）；而让极域截屏只能截到桌面（台上窗口全部隐身）由注入的 [`HideCapture.dll`](#隐藏窗口--反截屏hidecapturedll) 负责
+- **进程创建可控**：可对极域的每一次创建进程弹窗审批（`ProcAlert.dll`）或一律拒绝（`BlockCreateProc.dll`）
+- **输入保护**：可解除极域输入锁（`UnlockInput.dll`）并丢弃教师端注入的合成键鼠输入（`InputGuard.dll`）
 - **托盘常驻**：最小化不占任务栏，悬浮显示文字
 - **崩溃诊断**：完整寄存器 + 栈回溯写入日志
 
@@ -101,29 +115,110 @@
 
 DLL 以 RCDATA 资源内嵌在工具包 EXE 中，运行时释放到 `%LOCALAPPDATA%\MythwareToolkit\payload`，通过远程线程 `LoadLibrary` 注入 `StudentMain.exe`（32 位），`FreeLibrary` 卸载；勾选 / 取消即注入 / 卸载，极域重启后自动补注入。
 
-| 控件 | 模块 | 默认 | 作用 |
-|---|---|---|---|
-| 2000 | `ProcAlert.dll` | 开 | 创建进程报警 |
-| 2001 | `BlockCreateProc.dll` | 开 | 禁止创建进程 |
-| 2002 | `UnlockInput.dll` | 开 | 解除输入锁定 |
-| 2003 | `InputGuard.dll` | 开 | 输入保护（替代原粗暴取屏拦截） |
-| 2004 | `BlockKill.dll` | 开 | 禁止结束极域进程 |
-| 2005 | `BroadcastCtrl.dll` | 开 | 广播窗口控制 + 黑屏窗口进程内保护 |
-| 2006 | `HideCapture.dll` | 开 | 隐藏窗口（反截屏） |
+| 控件 | 模块 | 默认 | 作用 | 日志（`%TEMP%`） |
+|---|---|---|---|---|
+| 2000 | `ProcAlert.dll` | 开 | 创建进程报警 / 弹窗审批 + 洪泛熔断 | `create_proc_alert_log.txt` |
+| 2001 | `BlockCreateProc.dll` | 开 | 禁止创建进程（直接拒绝） | `block_create_proc_log.txt` |
+| 2002 | `UnlockInput.dll` | 开 | 解除输入锁定（驱动锁 / 鼠标钳制 / 新钩子） | — |
+| 2003 | `InputGuard.dll` | 开 | 禁止输入注入（丢弃合成键鼠输入） | `input_guard_log.txt` |
+| 2004 | `BlockKill.dll` | 开 | 禁止结束极域进程（防杀） | `block_kill_log.txt` |
+| 2005 | `BroadcastCtrl.dll` | 开 | 广播窗口控制 + 黑屏窗口进程内保护 | `broadcast_ctrl_log.txt` |
+| 2006 | `HideCapture.dll` | 开 | 隐藏窗口 / 反截屏（极域截屏只能看到桌面） | `hide_capture_log.txt` |
 
-DLL 源码位于 `dll/src/`，由 `dll/build.sh` 编译到 `res/*.dll` 再打入资源。
+> 每个模块的详细行为、实现原理与注意事项见下文各节。`ProcAlert` 与 `BlockCreateProc` 定位互斥（审批放行 vs 一律拒绝），按需二选一。
+> DLL 源码位于 `dll/src/`，由 `dll/build.sh` 编译到 `res/*.dll` 再打入资源。
 
 ---
 
 ## 广播窗口控制（BroadcastCtrl.dll v2）
 
-- 广播窗口出现即被接管并**自主窗口化**（约 1280×800 居中、非置顶、带标题栏按钮与系统菜单）。
+- **完全不依赖 1004 控件**：不模拟点击极域广播窗口自带的 1004「全屏 / 还原」按钮，也不发 `WM_COMMAND 1004`；窗口化 / 全屏化 / 内容缩放全部由 DLL 自主完成（极域的 1004 控件原样留在窗口上，本改版不碰它）。
+- **自动接管**：广播窗口出现即被接管并**自主窗口化**（约 1280×800 居中、非置顶、带标题栏按钮与系统菜单）。
 - **右键系统菜单**：销毁窗口 / 置顶窗口 / 取消置顶 / 全屏窗口 / 取消全屏；窗口属性 `HiddenMenuAdded` 与黑屏逻辑互斥。
-- **Esc 双向切换**：窗口化非置顶 ↔ 全屏置顶（低级键盘钩子，焦点在广播窗口或子控件上生效，吞掉按键避免应用误关窗）。
-- **内容等比缩放**：主内容子窗口 16:9 居中适配，按钮等控件保持原像素尺寸按比例定位；全屏时铺满、窗口化时居中留边，不再显示不全。
-- **抗应用重申**：日志前缀 `[Adopt] [Windowed] [Fullscreen] [Layout] [Guard] [Menu] [Esc] [BlackGuard] [Unload]`，写入 `%TEMP%\broadcast_ctrl_log.txt`。
-- **可卸载**：`BroadcastCtrl.Unload` 返回 `0x1234` 后再 `FreeLibrary`，窗口恢复极域原样、菜单与属性清除、模块真正卸载。
-- 若 DLL 未注入，工具包内置的 `FallbackToggleBroadcast` 仍可自行窗口化 / 全屏化并缩放内容。
+- **Esc 双向切换**：窗口化非置顶 ↔ 全屏置顶（独立线程 `WH_KEYBOARD_LL` 低级键盘钩子，焦点在广播窗口或子控件上生效，吞掉按键避免应用误关窗）。
+- **内容等比缩放**：接管时采集所有后代窗口相对客户区的归一化布局，主内容子窗口按 16:9 居中适配，按钮等控件保持原像素尺寸按比例定位；全屏时铺满、窗口化时居中留边，不再显示不全。
+- **抗应用重申**：MinHook 拦截应用把广播窗口拉回全屏 / 置顶、把内容子窗口拉回全屏尺寸的调用，并改写为归一化后的期望矩形。
+- **日志**：`%TEMP%\broadcast_ctrl_log.txt`，前缀 `[Adopt] [Windowed] [Fullscreen] [Layout] [Guard] [Menu] [Esc] [BlackGuard] [Unload]`。
+- **统一入口与卸载**：注册消息 `BroadcastCtrl.Toggle`（`1=窗口化 / 2=全屏 / 0=未接管`）；卸载前发 `BroadcastCtrl.Unload`，返回 `0x1234` 后再 `FreeLibrary`，窗口恢复极域原样、菜单与属性清除、模块真正卸载。
+- 若 DLL 未注入，工具包内置的 `FallbackToggleBroadcast` 仍可自行窗口化 / 全屏化并缩放内容；注入面板控件 2005 勾选/取消即注入/卸载。
+
+---
+
+## 隐藏窗口 / 反截屏（HideCapture.dll）
+
+> 注意：这**不是**给工具包自己的窗口设防截屏（那是主界面 / 悬浮窗用的 `SetWindowDisplayAffinity(WDA_EXCLUDEFROMCAPTURE)`），
+> 而是注入极域学生端后，**让极域截到的画面只剩桌面**——老师那边看到的是一张干净的桌面（壁纸 + 桌面图标 + 任务栏），
+> 你台上开着什么窗口、聊天窗口、命令行，统统不出现在截屏里；不是黑屏，也不是让截屏失败。
+
+- **效果**：极域发起截屏（取屏幕 DC → `BitBlt` / `StretchBlt` 拷画面）时，拿到的是 DLL 预先画好的一张“完整桌面”位图：
+  壁纸、桌面图标、底部任务栏（开始按钮 / 应用图标 / 托盘时钟）都在，就像用户回到了桌面一样——**画面正常、看不出破绽，但没有任何打开的窗口**。
+  它不会像老 AntiMonitor 那样让老师端黑屏或截屏异常，因此也不容易被发现。
+- **实现原理（8 处 API 重定向）**：用 MinHook 挂 `gdi32!BitBlt`、`StretchBlt`、`CreateDCA`、`CreateDCW`、`DeleteDC` 与
+  `user32!GetDC`、`GetWindowDC`、`GetDCEx`；凡是对“屏幕 / 桌面”取 DC 的请求（`GetDC(NULL)`、`GetDC(GetDesktopWindow())`、
+  `GetWindowDC`、`GetDCEx`、`CreateDC("DISPLAY")` 等）统一返回缓存的**伪造桌面 DC**；`DeleteDC` 碰到伪造 DC 直接返回成功
+  （不真正释放，防止被截屏代码删掉）；`BitBlt` / `StretchBlt` 放行，让截屏代码从伪造 DC 里拷走的就是桌面画面。
+- **伪造桌面怎么画**：
+  1. 优先 `PrintWindow(Progman, PW_CLIENTONLY | PW_RENDERFULLCONTENT)` 把真实桌面（壁纸 + 图标）原样渲染进伪造 DC——
+     `Progman` 的渲染树只有壁纸和 `SHELLDLL_DefView / SysListView32` 图标列表，普通窗口是独立的 DWM 表面不会被画进来，
+     天然满足“截得到桌面图标、截不到任何窗口”；
+  2. 失败时回退：自绘壁纸位图，再向桌面图标列表 `SysListView32` 发 `WM_PRINTCLIENT` 让系统把图标画上来（兼容 Win7）；
+  3. 再对 `Shell_TrayWnd` 做 `PrintWindow`，把真实任务栏（开始按钮 / 应用图标 / 托盘时钟）原样贴进伪造 DC，不做任何遮挡修饰。
+- **防递归**：建伪造 DC 的过程本身也要调 `GetDC` / `PrintWindow`，用 TLS 标志标记“正在构建”，避免再次进入 detour 死循环。
+- **使用**：注入面板勾选（控件 2006）即注入生效，默认开启；取消勾选会远程 `FreeLibrary`，极域截屏立刻恢复真实画面。
+- **日志**：`%TEMP%\hide_capture_log.txt`，前缀 `[Init]`（`HideCapture installed, hooks=8`、`Fake desktop DC built WxH`、`Desktop rendered via PrintWindow(Progman)`）、`[Taskbar]`（`composited at (...)`）。
+- **与另外两个“反截屏”的区别**（别混淆）：
+
+  | 名称 | 生效位置 | 作用 |
+  |---|---|---|
+  | 工具包「防止截屏」开关 / 悬浮窗防截屏 | 工具包进程自身窗口 | 给窗口挂 `WDA_EXCLUDEFROMCAPTURE`，教师端截屏里看不到工具包窗口 |
+  | `BroadcastCtrl.dll` 黑屏保护 | 极域进程内 | 黑屏窗口改成可拖动普通窗口，并拦截应用把窗口拉回全屏 |
+  | `HideCapture.dll` 隐藏窗口 | 极域进程内 | 极域发起截屏时只能拿到桌面画面，台上所有窗口（含聊天、浏览器等）都不入镜 |
+
+---
+
+## 进程创建拦截与审批（BlockCreateProc.dll / ProcAlert.dll）
+
+两个 DLL 都挂同一组进程创建 API（`kernel32!CreateProcessW / CreateProcessA / WinExec`、`shell32!ShellExecuteW / ShellExecuteExW`），定位不同、建议二选一：
+
+### BlockCreateProc.dll —— 一律拒绝
+
+- 5 个 API 被 hook 后直接 `SetLastError(ERROR_ACCESS_DENIED)` 并返回失败：极域想远程运行任何程序 / 脚本都会被拦下，连弹窗都不会有。
+- 日志：`%TEMP%\block_create_proc_log.txt`（`[时间] [API] Blocked[: 命令行]`）。
+
+### ProcAlert.dll —— 弹窗审批 + 洪泛熔断
+
+- 每次创建请求先在调用线程弹**置顶审批框**，完整显示：来源 API、可执行文件、命令行、工作目录、调用 PID+TID；点【是】才真正创建，点【否】拦截。
+- 弹窗在钩子调用线程内同步阻塞——不做决定就不返回，进程创建被真正卡住；同一时刻只允许一个审批弹窗（单飞）。
+- **洪泛熔断**：弹窗开启期间其它线程的创建请求不再排队弹窗，直接拒绝并计数；5 秒内累计 3 次自动拒绝即熔断，30 秒内一律拒绝（不再弹窗，防止进程创建风暴把机器弹卡死），30 秒后自动恢复审批。
+- 日志：`%TEMP%\create_proc_alert_log.txt`。
+
+---
+
+## 输入相关（UnlockInput.dll / InputGuard.dll）
+
+### UnlockInput.dll —— 解除输入锁定
+
+- 注入极域进程后用 MinHook 只挂 4 个 `user32` API：
+  - `BlockInput` → 恒返回 `TRUE`，但不真正锁输入；
+  - `ClipCursor` → 强制转调原始函数并传 `NULL`，任何鼠标钳制请求都变成解除钳制；
+  - `SetWindowsHookExA / W` → 返回 `NULL` + `ERROR_ACCESS_DENIED`，阻止极域再安装新钩子。
+- 安装完成后立即调原始 `BlockInput(FALSE)` / `ClipCursor(NULL)`，解除注入那一刻已经生效的输入锁与鼠标限制。
+- 已移除 v1 的“低级键盘钩子吞物理键 + SendInput 重发 + 500ms 看门狗”（经逆向验证对解锁无效，反而带来丢键 / 延迟）。
+- 与「屏蔽本地键鼠」（CIM2 / 浮冰客户端自己的低级钩子，属于服务端远程控制功能）互不冲突。
+
+### InputGuard.dll —— 禁止输入注入
+
+- 原 AntiMonitor 拆分重写，只负责拦截“合成输入”：hook `user32!SendInput`（返回 0 = 丢弃 0 个事件）、`mouse_event`、`keybd_event`，并 `SetLastError(ERROR_ACCESS_DENIED)`；教师端通过这些 API 注入的键鼠操作全部无效。
+- 彻底删除了老 AntiMonitor 的取屏拦截（`GetDesktopWindow` / `CreateDCW`）——那正是导致老师端黑屏的祸根；反截屏现在交给 `HideCapture.dll`。
+- 日志：`%TEMP%\input_guard_log.txt`。
+
+---
+
+## 禁止结束进程（BlockKill.dll）
+
+- **作用**：防杀——阻止教师端 / 任务管理器 / 任意进程结束极域学生端（以及受保护进程）。注意它防的是“结束进程”，不是解除黑屏窗口。
+- **实现**：hook `kernel32!TerminateProcess`（直接 `ERROR_ACCESS_DENIED` 失败）与 `kernel32!OpenProcess`（只拦带 `PROCESS_TERMINATE` 权限的打开请求，普通查询权限放行，避免影响正常的进程枚举）；默认全局保护，`ShouldProtect()` 预留了按 PID 白名单精细控制的入口。
+- **日志**：`%TEMP%\block_kill_log.txt`。
 
 ---
 
