@@ -139,7 +139,15 @@ std::string GetRunLevelString();
 void        UpdateMythwareStatus();
 void        ToggleBroadcastWindow();
 void        ControlMythware(BOOL kill);
-void        ExitBlackScreen();
+
+// 黑屏窗口化（自动退出黑屏 / 悬浮窗“退出黑屏”）
+#define WM_APP_BLACK_ESC (WM_APP + 0x51)
+void        ExitBlackScreen(bool interactive = true);   // 统一改为把黑屏窗口变成普通窗口
+void        BlackScreenTick();                          // 每 60ms 轮询：接管/维持窗口化
+void        BlackScreenToggleForeground();              // Esc 切换：全屏置顶 <-> 窗口化非置顶
+void        BlackScreenSetAutoEnabled(bool on);         // 自动退出黑屏复选框状态
+void        InstallBlackScreenHook();
+void        UninstallBlackScreenHook();
 
 // hooks
 DWORD WINAPI KeyHookThreadProc(LPVOID lpParameter);
@@ -166,3 +174,6 @@ bool IsPopupMenuOpen();
 // 对已经是置顶的窗口再调一次 SetWindowPos(HWND_TOPMOST) 是空操作，
 // 必须先退出置顶再重新置顶，才能压过极域的全屏广播/黑屏等其它置顶窗口。
 void ForceTopmost(HWND hWnd);
+
+// netunlock_enhanced
+int  RemoveNetworkRestrictionsEnhanced(HWND hwnd);   // 返回实际生效的动作数

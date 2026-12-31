@@ -1,12 +1,11 @@
 # Project: MythwareToolkit
 #
 # Usage (run in cmd, with the matching MinGW bin in PATH):
-#   mingw32-make ARCH=x64            -> UIAccess x64 (needs signing)
-#   mingw32-make ARCH=x86            -> UIAccess x86 (needs signing)
-#   mingw32-make ARCH=x86 portable   -> Portable x86 (no signing)
+#   mingw32-make ARCH=x64            -> x64 (UIAccess acquired at runtime by token, no signing)
+#   mingw32-make ARCH=x86            -> x86 (UIAccess acquired at runtime by token, no signing)
+#   mingw32-make ARCH=x86 portable   -> Portable-named x86 (same runtime UIAccess logic)
 #
-# ARCH defaults to x64. Version comes from include/version.h.
-# The .bat scripts are the canonical build path; this Makefile mirrors them.
+# Manifest is uiAccess=false for all variants (no "referral was returned" error).
 
 ARCH     ?= x64
 
@@ -19,7 +18,7 @@ WINDRES  ?= windres
 RM       = del /q /f
 
 # Compiler / linker flags
-CXXFLAGS   = -O3 -pipe -lntdll -fexec-charset=UTF-8 -Iinclude -DUIACCESS_BUILD
+CXXFLAGS   = -O3 -pipe -lntdll -fexec-charset=UTF-8 -Iinclude
 CXXFLAGS_P = -O3 -pipe -lntdll -fexec-charset=UTF-8 -Iinclude
 LFLAGS     = -s -mwindows -lcomctl32 -lole32 -loleaut32 -luuid -static
 LFLAGS_P   = -s -mwindows -lcomctl32 -lgdi32 -static
@@ -28,7 +27,9 @@ LFLAGS_P   = -s -mwindows -lcomctl32 -lgdi32 -static
 SRCDIR   = src
 CPPS     = $(SRCDIR)/main.cpp $(SRCDIR)/utils.cpp $(SRCDIR)/process.cpp \
            $(SRCDIR)/bypass.cpp $(SRCDIR)/assistant.cpp $(SRCDIR)/mythware.cpp \
-           $(SRCDIR)/hooks.cpp $(SRCDIR)/psd.cpp $(SRCDIR)/ui.cpp $(SRCDIR)/floating.cpp
+           $(SRCDIR)/hooks.cpp $(SRCDIR)/psd.cpp $(SRCDIR)/ui.cpp $(SRCDIR)/floating.cpp \
+           $(SRCDIR)/payload.cpp $(SRCDIR)/payload_ui.cpp $(SRCDIR)/netunlock_enhanced.cpp \
+           $(SRCDIR)/uia_topmost.cpp
 
 # Object / output paths (separate directories per arch and per variant)
 OUTDIR   = bin

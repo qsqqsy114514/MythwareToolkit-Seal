@@ -6,7 +6,10 @@ setlocal enabledelayedexpansion
 ::  Usage: scripts\build.bat [x64^|x86]
 ::  Default arch is x64.
 ::  Set NOPAUSE=1 to skip the final pause (used by package.bat).
-::  Set NOSIGN=1 to skip code signing.
+::  Manifest is uiAccess=false; UIAccess z-order topmost is acquired at runtime
+::  by token (src\uia_topmost.cpp), so code signing is NOT needed by default.
+::  Set SIGN=1 to additionally run scripts\sign.ps1 (optional, needs admin).
+::  NOSIGN=1 is still accepted and forces skipping signing.
 :: ============================================================
 set ARCH=%~1
 if "%ARCH%"=="" (
@@ -29,7 +32,7 @@ if /i not "%ARCH%"=="x64" if /i not "%ARCH%"=="x86" (
 
 set OUTDIR=bin
 set OBJDIR=bin\obj_%ARCH%
-set CFLAGS=-O3 -pipe -lntdll -fexec-charset=UTF-8 -Iinclude -DUIACCESS_BUILD
+set CFLAGS=-O3 -pipe -lntdll -fexec-charset=UTF-8 -Iinclude
 set LFLAGS=-s -mwindows -lcomctl32 -lgdi32 -static
 
 :: ---- Locate a matching MinGW toolchain ----
@@ -94,20 +97,24 @@ for /f "tokens=3" %%a in ('findstr /c:"#define TOOLKIT_VERSION_STR" include\vers
 set VERSION=v%VERSIONSTR%
 
 echo.
-echo === UIAccess Build (%ARCH%) ===
-echo [ 1/12] resource.res & %WR% -i res\resource.rc --input-format=rc -o %OBJDIR%\resource.res -O coff -I res -I include || goto :err
-echo [ 2/12] utils.o      & %CXX% -c src\utils.cpp     -o %OBJDIR%\utils.o     %CFLAGS% || goto :err
-echo [ 3/12] process.o    & %CXX% -c src\process.cpp   -o %OBJDIR%\process.o   %CFLAGS% || goto :err
-echo [ 4/12] bypass.o     & %CXX% -c src\bypass.cpp    -o %OBJDIR%\bypass.o    %CFLAGS% || goto :err
-echo [ 5/12] assistant.o  & %CXX% -c src\assistant.cpp -o %OBJDIR%\assistant.o %CFLAGS% || goto :err
-echo [ 6/12] mythware.o   & %CXX% -c src\mythware.cpp  -o %OBJDIR%\mythware.o  %CFLAGS% || goto :err
-echo [ 7/12] hooks.o      & %CXX% -c src\hooks.cpp     -o %OBJDIR%\hooks.o     %CFLAGS% || goto :err
-echo [ 8/12] psd.o        & %CXX% -c src\psd.cpp       -o %OBJDIR%\psd.o       %CFLAGS% || goto :err
-echo [ 9/12] ui.o         & %CXX% -c src\ui.cpp        -o %OBJDIR%\ui.o        %CFLAGS% || goto :err
-echo [10/12] floating.o   & %CXX% -c src\floating.cpp  -o %OBJDIR%\floating.o  %CFLAGS% || goto :err
-echo [11/12] main.o       & %CXX% -c src\main.cpp      -o %OBJDIR%\main.o      %CFLAGS% || goto :err
-echo [12/12] Linking...
-%CXX% %OBJDIR%\main.o %OBJDIR%\utils.o %OBJDIR%\process.o %OBJDIR%\bypass.o %OBJDIR%\assistant.o %OBJDIR%\mythware.o %OBJDIR%\hooks.o %OBJDIR%\psd.o %OBJDIR%\ui.o %OBJDIR%\floating.o %OBJDIR%\resource.res -o %OUTDIR%\MythwareToolkit.%VERSION%.%ARCH%.exe %LFLAGS% || goto :err
+echo === Build (%ARCH%, UIAccess token z-order topmost) ===
+echo [ 1/16] resource.res & %WR% -i res\resource.rc --input-format=rc -o %OBJDIR%\resource.res -O coff -I res -I include || goto :err
+echo [ 2/16] utils.o      & %CXX% -c src\utils.cpp     -o %OBJDIR%\utils.o     %CFLAGS% || goto :err
+echo [ 3/16] process.o    & %CXX% -c src\process.cpp   -o %OBJDIR%\process.o   %CFLAGS% || goto :err
+echo [ 4/16] bypass.o     & %CXX% -c src\bypass.cpp    -o %OBJDIR%\bypass.o    %CFLAGS% || goto :err
+echo [ 5/16] assistant.o  & %CXX% -c src\assistant.cpp -o %OBJDIR%\assistant.o %CFLAGS% || goto :err
+echo [ 6/16] mythware.o   & %CXX% -c src\mythware.cpp  -o %OBJDIR%\mythware.o  %CFLAGS% || goto :err
+echo [ 7/16] hooks.o      & %CXX% -c src\hooks.cpp     -o %OBJDIR%\hooks.o     %CFLAGS% || goto :err
+echo [ 8/16] psd.o        & %CXX% -c src\psd.cpp       -o %OBJDIR%\psd.o       %CFLAGS% || goto :err
+echo [ 9/16] ui.o         & %CXX% -c src\ui.cpp        -o %OBJDIR%\ui.o        %CFLAGS% || goto :err
+echo [10/16] floating.o   & %CXX% -c src\floating.cpp  -o %OBJDIR%\floating.o  %CFLAGS% || goto :err
+echo [11/16] payload.o    & %CXX% -c src\payload.cpp   -o %OBJDIR%\payload.o   %CFLAGS% || goto :err
+echo [12/16] payload_ui.o & %CXX% -c src\payload_ui.cpp -o %OBJDIR%\payload_ui.o %CFLAGS% || goto :err
+echo [13/16] netunlock_enhanced.o & %CXX% -c src\netunlock_enhanced.cpp -o %OBJDIR%\netunlock_enhanced.o %CFLAGS% || goto :err
+echo [14/16] uia_topmost.o & %CXX% -c src\uia_topmost.cpp -o %OBJDIR%\uia_topmost.o %CFLAGS% || goto :err
+echo [15/16] main.o       & %CXX% -c src\main.cpp      -o %OBJDIR%\main.o      %CFLAGS% || goto :err
+echo [16/16] Linking...
+%CXX% %OBJDIR%\main.o %OBJDIR%\utils.o %OBJDIR%\process.o %OBJDIR%\bypass.o %OBJDIR%\assistant.o %OBJDIR%\mythware.o %OBJDIR%\hooks.o %OBJDIR%\psd.o %OBJDIR%\ui.o %OBJDIR%\floating.o %OBJDIR%\payload.o %OBJDIR%\payload_ui.o %OBJDIR%\netunlock_enhanced.o %OBJDIR%\uia_topmost.o %OBJDIR%\resource.res -o %OUTDIR%\MythwareToolkit.%VERSION%.%ARCH%.exe %LFLAGS% || goto :err
 
 set "EXEFILE=%CD%\%OUTDIR%\MythwareToolkit.%VERSION%.%ARCH%.exe"
 for %%f in ("%EXEFILE%") do set FILESIZE=%%~zf
@@ -119,8 +126,10 @@ echo   File : %EXEFILE%
 echo   Size : %FILESIZE% bytes
 echo.
 
-:: ---- Code signing (skip with NOSIGN=1) ----
-if defined NOSIGN (
+:: ---- Code signing: no longer needed (manifest uiAccess=false + runtime UIAccess token) ----
+if not defined SIGN (
+    echo   [*] UIAccess is acquired at runtime by token - no manifest/signing needed, skip signing
+) else if defined NOSIGN (
     echo   [*] NOSIGN set - skipping signing
 ) else (
     set "PS=pwsh"
@@ -137,18 +146,18 @@ if defined NOSIGN (
     )
 )
 
-:: SHA-256 is computed after signing, so it matches the final file
+:: SHA-256 is computed after optional signing, so it matches the final file
 set "EXEHASH="
 for /f "usebackq delims=" %%h in (`powershell -NoProfile -Command "(Get-FileHash -Algorithm SHA256 '%EXEFILE%').Hash"`) do set "EXEHASH=%%h"
 
 echo.
 echo ========================================
-echo   Build + Sign SUCCESS! (%ARCH%)
+echo   Build SUCCESS! (%ARCH%)
 echo ========================================
 echo   File : %EXEFILE%
 echo   Size : %FILESIZE% bytes
 echo   SHA-256: !EXEHASH!
-echo   Next : cert\deploy.bat
+echo   Next : run the exe directly (no cert / deploy.bat needed)
 echo ========================================
 if not exist bin\pkg mkdir bin\pkg
 copy /Y "%EXEFILE%" "bin\pkg\" >nul

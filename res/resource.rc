@@ -1,8 +1,19 @@
 #include <windows.h>
 #include "version.h"
-1 RT_MANIFEST "sys.manifest"
+// 清单只负责 Common-Controls v6（现代控件主题）+ DPI + supportedOS，uiAccess 一律 false：
+// 不再靠清单拿 UIAccess（那样会触发“从服务器返回了一个参照”），改由运行时令牌流程
+// （src/uia_topmost.cpp）在 Win8+ 自动获取，免签名、免安装目录限制。
+1 RT_MANIFEST "sys_portable.manifest"
 2 RCDATA "MeltdownDFC.exe"
 3 RCDATA "crdisk.exe"
+// ── 版本B：本工程新写源码编译的 7 个 32 位注入 DLL（资源 ID 10-16）──
+10 RCDATA "ProcAlert.dll"
+11 RCDATA "BlockCreateProc.dll"
+12 RCDATA "UnlockInput.dll"
+13 RCDATA "InputGuard.dll"
+14 RCDATA "BlockKill.dll"
+15 RCDATA "BroadcastCtrl.dll"
+16 RCDATA "HideCapture.dll"
 FLOATICO ICON "float.ico"
 MAINICON ICON "app.ico"
 

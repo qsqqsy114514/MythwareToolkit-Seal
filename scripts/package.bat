@@ -3,19 +3,10 @@ setlocal enabledelayedexpansion
 cd /d "%~dp0.."
 title MythwareToolkit Package (x64 + x86)
 
-:: Signing needs admin; elevate only once for the whole run.
-:: When NOSIGN=1 is set, skip elevation and produce unsigned packages.
-if not defined NOSIGN (
-    net session >nul 2>&1
-    if !ERRORLEVEL! NEQ 0 (
-        echo [*] Admin required, elevating...
-        powershell -Command "Start-Process '%~f0' -Verb RunAs -WorkingDirectory '%CD%'"
-        exit /b
-    )
-)
-
+:: Manifest uiAccess=false + runtime UIAccess token (src\uia_topmost.cpp):
+:: no certificate, no signing, no admin elevation needed to build/package.
 echo ========================================
-echo   Package: UIAccess x64 + x86
+echo   Package: x64 + x86 (runtime UIAccess token z-order, no signing)
 echo ========================================
 echo.
 
@@ -33,12 +24,12 @@ if exist bin\pkg (
 )
 echo.
 
-echo [1/4] Build + Sign x64...
+echo [1/4] Build x64...
 call scripts\build.bat x64
 if errorlevel 1 goto :fail
 
 echo.
-echo [2/4] Build + Sign x86...
+echo [2/4] Build x86...
 call scripts\build.bat x86
 if errorlevel 1 goto :fail
 
@@ -68,7 +59,7 @@ echo ========================================
 pause
 exit /b 0
 
-:: ---- Pack one architecture: EXE + deploy.bat + mythware.cer ----
+:: ---- Pack one architecture: EXE only (no cert / deploy.bat needed) ----
 :pack
 set "ARCH=%~1"
 set "PKGDIR=bin\pkg\MythwareToolkit.%ARCH%"
@@ -79,8 +70,6 @@ if errorlevel 1 (
     echo [ERROR] bin\MythwareToolkit.%VERSION%.%ARCH%.exe not found
     exit /b 1
 )
-copy /Y "cert\deploy.bat"   "%PKGDIR%\" >nul
-copy /Y "cert\mythware.cer" "%PKGDIR%\" >nul
 set "ZIPFILE=%CD%\bin\pkg\MythwareToolkit.%VERSION%.%ARCH%.zip"
 if exist "%ZIPFILE%" del /f /q "%ZIPFILE%"
 powershell -NoProfile -Command "Compress-Archive -Path '%PKGDIR%\*' -DestinationPath '%ZIPFILE%'"

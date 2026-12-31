@@ -493,6 +493,9 @@ bool IsOwnWindow(HWND h) {
 
 void ForceTopmost(HWND hWnd) {
     if (!hWnd || !IsWindow(hWnd)) return;
+    // Win8+ 取得 UIAccess 后，本进程窗口都在 ZBID_UIACCESS 分层：
+    // 退出置顶再置顶即可压在极域全屏广播/黑屏（ZBID_SYSTEM_TOOLS/普通层）之上。
+    // 先 NOTOPMOST 再 TOPMOST 是因为已置顶窗口再调 HWND_TOPMOST 是空操作，无法把 Z 序提到同层最前。
     SetWindowPos(hWnd, HWND_NOTOPMOST, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
     SetWindowPos(hWnd, HWND_TOPMOST,   0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
 }

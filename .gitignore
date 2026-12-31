@@ -1,18 +1,15 @@
-# IDE
-.vscode/
-
-# Build outputs  
-bin/
+# MinGW 编译中间产物（.o / .res）
+obj/
+bin/obj_*/
+bin/objp_*/
 *.o
+*.obj
 *.res
+*.dll.a
+*.a
 
-# Private keys (must never be committed)
-*.pfx
-
-# Docs (local only, not committed)
-RELEASE.md
-
-# Windows
+# 编辑器 / 系统临时文件
+*.swp
+*~
 Thumbs.db
-
-.claude
+desktop.ini

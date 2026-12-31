@@ -6,6 +6,8 @@
 #include "psd.h"
 #include "floating.h"
 #include "ui.h"
+#include "payload_ui.h"
+#include "uia_topmost.h"
 #undef UNICODE
 #undef _UNICODE
 
@@ -17,7 +19,7 @@ HWND            BtAbt, BtKmw, TxOut, TxLnk, BtTop, BtCur, BtKbh, BtSnp, BtWnd;
 NOTIFYICONDATA  icon;
 HMENU           hMenu;
 HFONT           hFont;
-int             width = 660, height = 335, w, h, mwSts;
+int             width = 528, height = 330, w, h, mwSts;   // v1.3-新版同款尺寸
 bool            asking = false, ask = false, closingProcess = false;
 DWORD           error = -1;
 POINT           p, pt;
@@ -30,7 +32,8 @@ VBRandomEngine  VBMath;
 NTSTATUS (NTAPI *NtSuspendProcess)(IN HANDLE Process);
 NTSTATUS (NTAPI *NtResumeProcess)(IN HANDLE Process);
 
-static std::string helpText = AS("极域工具包 v") + TOOLKIT_VERSION_STR + AS(" | 小流汗黄豆 & Jsenn123\n\
+static std::string helpText = AS("极域工具包 V1.3.2 海豹魔改版（内置 DLL 注入增强）\n"
+"原版：小流汗黄豆 & Jsenn123 | 海豹魔改\n\
 额外功能：1. 快捷键Alt+C双击杀掉当前进程，Alt+W最小化顶层窗口，Alt+B唤起主窗口\n\
 2. 悬浮窗左键打开主面板，中键直接切换广播窗口化/全屏化，右键打开快捷菜单，可拖拽移动\n\
 3. 最小化时隐藏到任务栏托盘，左键双击打开主界面，右键单击调出菜单\n\
@@ -38,7 +41,39 @@ static std::string helpText = AS("极域工具包 v") + TOOLKIT_VERSION_STR + AS
 5. 解键盘锁功能如果对Alt+Ctrl+Delete无效时，重新勾选即可\n\
 6. 启动时附加-s或/s命令行可以System权限启动\n\
 7. MeltdownDFC为冰点还原密码破解工具，crdisk为其他保护系统删除工具（慎用！）\n\
-8. 退出黑屏功能请慎用，目前仍有未知bug，会导致退出后操作不顺。（慎用！）");
+8. 广播窗口控制(DLL v2)：广播窗口一出现就自动窗口化为普通窗口并去置顶，完全自主切换\n\
+   窗口样式（不模拟点击极域自带的 1004 按钮），内容子窗口随窗口尺寸等比缩放、居中留边；\n\
+   窗口带最小化/最大化/关闭按钮和右键控制菜单；按【Esc】切换：全屏置顶 <-> 窗口化非置顶\n\
+9. 自动退出黑屏：不再隐藏/关闭黑屏窗口，而是把它变成带标题栏按钮的普通窗口，\n\
+   直接设为非全屏、非置顶；内容子窗口同样等比适配；可拖动/缩放/最小化，按【Esc】切换：窗口化 <-> 全屏置顶\n\
+10. “DLL注入功能”面板默认开启7个32位注入模块（仅注入极域学生端进程），极域重启后自动补注入；\n\
+   广播窗口切换不再依赖任何极域自带控件（1004 按钮已彻底移除），DLL 未注入时工具包用内置兜底自行切换\n\
+11. Z序置顶：Win8及以上启动时自动借SYSTEM令牌给自身令牌副本开启UIAccess（免清单、免签名），\n\
+   窗口进入最高层ZBID_UIACCESS，能压过极域全屏广播/黑屏；Win7及以下无Z序分层，普通置顶即为最顶层");
+
+// ── 解除网络限制：后台执行 + 完成回报 ────────────────────────
+// 融合版原来在按钮里 runas 重新拉起自身 -net，然后只写一句“正在解除网络限制...”
+// 就不管了：隐藏子进程干完活没人回报，界面永远停在“正在解除”。
+// 现在：已提权 → 本进程后台线程直接做；未提权 → runas 子进程并等它结束再回报。
+#define WM_APP_NETUNLOCK_DONE (WM_APP + 0x52)
+
+static volatile LONG g_netUnlockBusy    = 0;   // 1=正在执行
+static volatile LONG g_netUnlockDone    = 0;   // >=0 生效动作数；-1 外部子进程已结束；-2 等待超时
+static ULONGLONG     g_netUnlockStart   = 0;
+
+static DWORD WINAPI NetUnlockThreadProc(LPVOID param) {
+    HANDLE child = (HANDLE)param;
+    if (child) {
+        DWORD w = WaitForSingleObject(child, 30000);
+        CloseHandle(child);
+        g_netUnlockDone = (w == WAIT_OBJECT_0) ? -1 : -2;
+    } else {
+        g_netUnlockDone = RemoveNetworkRestrictionsEnhanced(NULL);
+    }
+    InterlockedExchange(&g_netUnlockBusy, 0);
+    PostMessage(hwnd, WM_APP_NETUNLOCK_DONE, 0, 0);
+    return 0;
+}
 
 static bool SetupTrayIcon(HWND m_hWnd, HINSTANCE hInstance) {
     icon.cbSize = sizeof(NOTIFYICONDATA); icon.hWnd = m_hWnd; icon.uID = 0;
@@ -200,12 +235,14 @@ static bool g_minimizeFromUser = false;
 LRESULT CALLBACK WndProc(HWND hwnd, UINT Message, WPARAM wParam, LPARAM lParam) {
     switch (Message) {
         case WM_CREATE: {
-            OSVERSIONINFO vi = {sizeof(OSVERSIONINFO)}; GetVersionEx(&vi);
+            RealOsVersion ros = GetRealOsVersion();
             SYSTEM_INFO si = {}; GetNativeSystemInfo(&si);
+            std::string topMode = GetUiaTopmostStatusText();
             char szVersion[BUFSIZ] = {};
-            sprintf(szVersion, UA("系统版本：%u.%u.%u %d-bit\n程序版本：%s %d-bit\n"),
-                vi.dwMajorVersion, vi.dwMinorVersion, vi.dwBuildNumber,
-                (si.wProcessorArchitecture == PROCESSOR_ARCHITECTURE_AMD64 || si.wProcessorArchitecture == PROCESSOR_ARCHITECTURE_IA64) ? 64 : 32, TOOLKIT_VERSION_STR, sizeof(PVOID)*8);
+            sprintf(szVersion, UA("系统版本：%u.%u.%u %d-bit\n程序版本：%s %d-bit\n置顶模式：%s\n"),
+                (unsigned)ros.major, (unsigned)ros.minor, (unsigned)ros.build,
+                (si.wProcessorArchitecture == PROCESSOR_ARCHITECTURE_AMD64 || si.wProcessorArchitecture == PROCESSOR_ARCHITECTURE_IA64) ? 64 : 32,
+                TOOLKIT_VERSION_STR, sizeof(PVOID)*8, topMode.c_str());
             sOutPut += szVersion;
             EnableDebugPrivilege();
             w = GetSystemMetrics(SM_CXSCREEN) - 1; h = GetSystemMetrics(SM_CYSCREEN) - 1;
@@ -216,6 +253,8 @@ LRESULT CALLBACK WndProc(HWND hwnd, UINT Message, WPARAM wParam, LPARAM lParam) 
             // 安装永久 CBT 钩子：所有主线程弹窗自动防教师端截屏
             SetWindowsHookEx(WH_CBT, CBTProc, GetModuleHandle(NULL), GetCurrentThreadId());
             SetTimer(hwnd, 1, 1000, NULL); SetTimer(hwnd, 2, 2000, NULL);
+            SetTimer(hwnd, 4, 40, NULL);   // 黑屏窗口化：40ms 轮询接管/维持（比应用重述全屏更快）
+            InstallBlackScreenHook();      // 低级键盘钩子：黑屏窗口前台时 Esc 切换窗口/全屏
             RegisterHotKey(hwnd, 0, MOD_ALT, 'C'); RegisterHotKey(hwnd, 1, MOD_ALT, 'W');
             if (!RegisterHotKey(hwnd, 2, MOD_ALT, 'B'))
                 if (MessageBox(hwnd, UA("注册系统级热键 Alt+B 失败，有可能该应用的另一实例还在运行，请先关闭它再重新启动本程序！否则唤出窗口功能将失效！若点击「取消」则阻止程序继续启动"),
@@ -223,6 +262,9 @@ LRESULT CALLBACK WndProc(HWND hwnd, UINT Message, WPARAM wParam, LPARAM lParam) 
 
             HINSTANCE hi = ((LPCREATESTRUCT)lParam)->hInstance;
             CreateAllControls(hwnd, hi);
+            // “解除输入锁定”默认开启 → 自动勾上并触发 解键盘锁 + 解除鼠标限制
+            // （只靠注入 DLL 拦不住极域已经生效的输入钩子，必须走 TDKeybd 控制码 + 本地钩子）
+            InjectionStartupLinkage(hwnd);
 
             HWND hToolTip = CreateWindowEx(WS_EX_TOPMOST, TOOLTIPS_CLASS, NULL, WS_POPUP | TTS_NOPREFIX | TTS_ALWAYSTIP,
                 CW_USEDEFAULT, CW_USEDEFAULT, CW_USEDEFAULT, CW_USEDEFAULT, hwnd, NULL, hi, NULL);
@@ -273,31 +315,47 @@ LRESULT CALLBACK WndProc(HWND hwnd, UINT Message, WPARAM wParam, LPARAM lParam) 
                     break;
                 }
                 case 1008: {
-    // 提权后重新运行本程序执行解除网络限制
-    char exePath[MAX_PATH];
-    GetModuleFileName(NULL, exePath, MAX_PATH);
-    SHELLEXECUTEINFO sei = {};
-    sei.cbSize = sizeof(sei);
-    sei.fMask = SEE_MASK_NOCLOSEPROCESS;
-    sei.lpVerb = "runas";
-    sei.lpFile = exePath;
-    sei.lpParameters = "-net";
-    sei.nShow = SW_HIDE;
-    if (ShellExecuteEx(&sei)) {
-        LOG_INFO("Elevated RemoveNetworkRestrictions launched (pid=%lu)", GetProcessId(sei.hProcess));
-        CloseHandle(sei.hProcess);
-        SetWindowText(TxOut, UA("正在解除网络限制..."));
-    } else {
-        DWORD err = GetLastError();
-        if (err == ERROR_CANCELLED)
-            SetWindowText(TxOut, UA("用户取消"));
-        else {
-            LOG_ERROR("ShellExecuteEx runas failed: err=%lu", err);
-            RemoveNetworkRestrictions();  // 回退：直接尝试
-        }
-    }
-    break;
-}
+                    // 解除网络限制：已提权就在后台线程里直接做，未提权才 runas 拉起自身 -net。
+                    // 融合版原来只在这里写一句“正在解除网络限制...”就结束，隐藏子进程干完活
+                    // 没人回报，界面就永远停在“正在解除”。
+                    if (InterlockedExchange(&g_netUnlockBusy, 1)) {
+                        SetWindowText(TxOut, UA("正在解除中，请稍候..."));
+                        break;
+                    }
+                    g_netUnlockDone = 0;
+                    g_netUnlockStart = GetTickCount64();
+                    SetWindowText(TxOut, UA("正在解除网络限制..."));
+                    SetTimer(hwnd, 5, 1000, NULL);   // 看门狗：卡住也要有结果
+
+                    HANDLE hNetChild = NULL;
+                    if (eLevel < RL_ADMIN) {
+                        char exePath[MAX_PATH] = {};
+                        GetModuleFileName(NULL, exePath, MAX_PATH);
+                        SHELLEXECUTEINFO sei = {};
+                        sei.cbSize = sizeof(sei);
+                        sei.fMask = SEE_MASK_NOCLOSEPROCESS;
+                        sei.lpVerb = "runas";
+                        sei.lpFile = exePath;
+                        sei.lpParameters = "-net";
+                        sei.nShow = SW_HIDE;
+                        if (ShellExecuteEx(&sei)) {
+                            hNetChild = sei.hProcess;
+                            LOG_INFO("Elevated -net helper pid=%lu", GetProcessId(hNetChild));
+                        } else if (GetLastError() == ERROR_CANCELLED) {
+                            LOG_WARN("ShellExecuteEx runas cancelled by user");
+                            InterlockedExchange(&g_netUnlockBusy, 0);
+                            KillTimer(hwnd, 5);
+                            SetWindowText(TxOut, UA("用户取消"));
+                            break;
+                        } else {
+                            LOG_ERROR("ShellExecuteEx runas failed: err=%lu (in-process fallback)", GetLastError());
+                        }
+                    }
+                    HANDLE hNetThread = CreateThread(NULL, 0, NetUnlockThreadProc, hNetChild, 0, NULL);
+                    if (hNetThread) CloseHandle(hNetThread);
+                    else NetUnlockThreadProc(hNetChild);   // 线程都建不起来就直接同步做完，绝不静默卡住
+                    break;
+                }
                 case 1009: RemoveUSBRestrictions(hwnd); break;
                 case 1010: {
                     HWND hShell = FindWindow("Shell_TrayWnd", NULL); DWORD pid;
@@ -339,8 +397,19 @@ LRESULT CALLBACK WndProc(HWND hwnd, UINT Message, WPARAM wParam, LPARAM lParam) 
                 }
                 case 1019: RunEmbeddedExe(2, "\\MeltdownDFC.exe"); break;
                 case 1020: RunEmbeddedExe(3, "\\crdisk.exe"); break;
-                case 1021: ExitBlackScreen(); break;
+                case 1021: {
+                    HWND chk = GetDlgItem(hwnd, 1021);
+                    bool on = chk && SendMessage(chk, BM_GETCHECK, 0, 0) == BST_CHECKED;
+                    BlackScreenSetAutoEnabled(on);
+                    if (TxOut) SetWindowText(TxOut, on ? UA("自动退出黑屏：已开启（黑屏窗口化，Esc 切换全屏/窗口）")
+                                                       : UA("自动退出黑屏：已关闭"));
+                    break;
+                }
                 case 1022: ToggleFloatingWindow(); break;
+                default:
+                    // 注入模块面板复选框 2000..2006
+                    HandleInjectionCommand(LOWORD(wParam), hwnd);
+                    break;
             }
             return 0;
         }
@@ -362,10 +431,33 @@ LRESULT CALLBACK WndProc(HWND hwnd, UINT Message, WPARAM wParam, LPARAM lParam) 
                 SetWindowDisplayAffinity(hwnd, WDA_EXCLUDEFROMCAPTURE);
             switch (wParam) {
                 case 1: CheckCornerTrigger(hwnd); break;
-                case 2: SetWindowText(hwnd, RandomWindowTitle()); UpdateMythwareStatus(); EnsurePanelOnTop(); break;
+                case 2: SetWindowText(hwnd, RandomWindowTitle()); UpdateMythwareStatus(); EnsurePanelOnTop();
+                        InjectionTimerTick(GetProcessIDFromName(MythwareFilename)); break;
+                case 4: BlackScreenTick(); break;   // 黑屏窗口化：接管/维持（内部判断复选框与已接管窗口）
+                case 5:
+                    // 解除网络限制看门狗：驱动/服务卡住时也要给出结果，不能一直停在“正在解除”
+                    if (!g_netUnlockBusy) { KillTimer(hwnd, 5); break; }
+                    if (GetTickCount64() - g_netUnlockStart > 20000)
+                        SetWindowText(TxOut, UA("解除仍在进行（驱动/服务无响应），详情见运行日志"));
+                    break;
                 case 3: closingProcess = false; KillTimer(hwnd, 3); break;
             }
             break;
+
+        case WM_APP_NETUNLOCK_DONE: {
+            KillTimer(hwnd, 5);
+            LONG r = g_netUnlockDone;
+            if (r > 0)        SetWindowText(TxOut, UA("网络限制解除完成，重开浏览器生效"));
+            else if (r == 0)  SetWindowText(TxOut, UA("未检测到网络限制（或已被解除）"));
+            else if (r == -2) SetWindowText(TxOut, UA("解除超时，请查看运行日志"));
+            else              SetWindowText(TxOut, UA("解除完成，详情见运行日志"));
+            LOG_INFO("Network unlock finished result=%ld", (long)r);
+            break;
+        }
+
+        case WM_APP_BLACK_ESC:
+            BlackScreenToggleForeground();
+            return 0;
 
         case WM_CLOSE:
             // 外部程序直接 PostMessage(WM_CLOSE) 时照样收起面板，是“界面显示秒没”的一种可能成因。
@@ -380,6 +472,7 @@ LRESULT CALLBACK WndProc(HWND hwnd, UINT Message, WPARAM wParam, LPARAM lParam) 
             return TRUE;
 
         case WM_DESTROY:
+            UninstallBlackScreenHook();
             CloseLogFile();
             UnregisterHotKey(hwnd, 0); UnregisterHotKey(hwnd, 1); UnregisterHotKey(hwnd, 2);
             UninstallDialogProtection();
@@ -513,17 +606,22 @@ int WINAPI WinMain(HINSTANCE hInstance, HINSTANCE hPrevInstance, LPSTR lpCmdLine
         else eLevel = RL_USER;
     } else eLevel = RL_UNKNOWN;
 
-    int argc; bool bStartAsSystem = false; bool bDoNetUnlock = false;
+    int argc = 0; bool bStartAsSystem = false; bool bDoNetUnlock = false;
+    std::vector<std::wstring> rawArgs;
     LPWSTR* argv = CommandLineToArgvW(GetCommandLineW(), &argc);
     if (argv) {
-        bStartAsSystem = (!_wcsicmp(argv[1], L"-s") || !_wcsicmp(argv[1], L"/s"));
-        bDoNetUnlock   = (!_wcsicmp(argv[1], L"-net") || !_wcsicmp(argv[1], L"/net"));
+        for (int i = 1; i < argc; ++i) {
+            if (!argv[i]) continue;
+            rawArgs.push_back(argv[i]);
+            if (!_wcsicmp(argv[i], L"-s") || !_wcsicmp(argv[i], L"/s")) bStartAsSystem = true;
+            if (!_wcsicmp(argv[i], L"-net") || !_wcsicmp(argv[i], L"/net")) bDoNetUnlock = true;
+        }
         LocalFree(argv);
     }
     // -net 参数：提权后自动执行解除网络限制
     if (bDoNetUnlock) {
-        LOG_INFO("Auto-run RemoveNetworkRestrictions (elevated)");
-        RemoveNetworkRestrictions();
+        LOG_INFO("Auto-run RemoveNetworkRestrictionsEnhanced (elevated)");
+        RemoveNetworkRestrictionsEnhanced(NULL);
         return 0;
     }
     if (eLevel != RL_SYSTEM && bStartAsSystem) {
@@ -539,6 +637,14 @@ int WINAPI WinMain(HINSTANCE hInstance, HINSTANCE hPrevInstance, LPSTR lpCmdLine
         error = GetLastError(); CloseHandle(hTokenDup);
         if (bResult) return 0;
         else MessageBox(NULL, UA("无法以系统权限运行，将以普通方式运行。欲知详细信息请查看上一次错误"), UA("极域工具包"), MB_ICONERROR | MB_OK);
+    }
+
+    // UIAccess 令牌 Z 序置顶（免清单 / 免签名）：
+    //   Win8+ 自动借 SYSTEM 令牌给自身令牌副本开 TokenUIAccess 后重启，窗口进入 ZBID_UIACCESS；
+    //   Win7 及以下无 Z 序分层，直接跳过。返回 >=0 表示当前进程已交棒（或为 SYSTEM 辅助阶段）应立即退出。
+    {
+        int uiaRc = UiaTopmostStartup(rawArgs);
+        if (uiaRc >= 0) return uiaRc;
     }
 
     WNDCLASSEX wc; MSG msg; memset(&wc, 0, sizeof(wc));

@@ -1,5 +1,67 @@
 # 更新日志
 
+## 2026-12-31 · BroadcastCtrl.dll v2（不再依赖 1004）+ 卸载协议
+
+### 重写 `dll/src/BroadcastCtrl.cpp`
+
+- **彻底不依赖 1004**：删除对极域广播窗口自带 1004「全屏/还原」控件的模拟点击与 `WM_COMMAND 1004`，窗口化 / 全屏化由 DLL 自己改样式（`WS_OVERLAPPEDWINDOW` ↔ `WS_POPUP`）+ `SetWindowPos` 完成。
+- **归一化内容布局**：接管时采集所有后代窗口相对客户区的归一化矩形，主内容子窗口（直接子窗口且面积 ≥ 35%）按 16:9 等比居中适配，其余控件保持原像素按比例定位；`WM_SIZE` / `WM_EXITSIZEMOVE` / 菜单切换 / Esc 切换都会重排。
+- **窗口化防回弹**：MinHook 拦截应用的 `SetWindowLongW/A`、`SetWindowPos`、`ShowWindow`、`PostMessage/SendMessage`、`SetForegroundWindow`、`BringWindowToTop`、`ExitWindowsEx`、`ChangeDisplaySettingsW`，把全屏化 / 置顶调用与内容重排改写为归一化布局结果。
+- **Esc 切换**：独立线程 `WH_KEYBOARD_LL` 低级键盘钩子（自带消息循环），焦点在广播窗口或其任意子控件时在「窗口化非置顶 ↔ 全屏置顶」间切换并吞掉按键（`[Esc]` 日志）。
+- **系统菜单**：销毁窗口 / 置顶窗口 / 取消置顶 / 全屏窗口 / 取消全屏（`IDM_BC_* 0xFF00–0xFF04`，属性 `HiddenMenuAdded`）。
+- **统一切换入口**：注册消息 `BroadcastCtrl.Toggle` 返回 `1=窗口化 / 2=全屏 / 0=未接管`。
+- **新增卸载协议**：注册消息 `BroadcastCtrl.Unload`（`WM_APP+0x314` 同义）在目标窗口 UI 线程内完成全部清理并返回 `0x1234` —— 修复了 Esc 被低级键盘钩子吞掉后 user32 pin 住钩子模块、仅靠 `FreeLibrary` 不触发 `DllMain(PROCESS_DETACH)` 导致窗口/菜单无法恢复的问题。
+- 黑屏窗口保护（`SealBlackWindowed`）沿用并保留 `[BlackGuard]` 日志；窗口识别排除标题含“黑屏 / BlackScreen”或带该属性的窗口。
+
+### 工具包侧
+
+- `src/mythware.cpp`：`ToggleBroadcastWindow()` 优先发 `BroadcastCtrl.Toggle`，DLL 未注入时用内置兜底 `FallbackToggleBroadcast()`（同样不碰 1004）；黑屏窗口化加入 `BC_LAYOUT` 归一化布局随客户区缩放。
+- `src/payload.cpp`：`UnloadDllNow()` 对 `BroadcastCtrl.dll` 在 `FreeLibrary` 前先发 `BroadcastCtrl.Unload`。
+- `src/main.cpp`：帮助文案同步为 DLL v2（1004 已彻底移除）。
+
+### 验证
+
+极域靶场 `StudentMain.exe` v2 + 新 DLL：50 项自动化检查全部通过（窗口化、内容 16:9、2.6s 周期重申防回弹、`BroadcastCtrl.Toggle` 1↔2、菜单 5 项、Esc 双切并吞键、`BroadcastCtrl.Unload` 后模块真正卸载并恢复原样、黑屏窗口保护与恢复）。详见 `海豹魔改版说明.md`。
+
+---
+
+## v1.3.2-Seal 修订（海豹魔改版）— 2026-12-20
+
+> **Z 序置顶改造**：去掉 `uiAccess="true"` 清单 / 自签名 / Program Files 依赖，改为运行时 UIAccess 令牌获取，彻底避开“从服务器返回了一个参照”。
+
+### 变更
+
+- **清单 uiAccess 全部改为 `false`**：`sys.manifest` / `sys_original.manifest` / `sys_portable.manifest` 不再声明 uiAccess；`scripts\build.bat` 默认不再签名（`SIGN=1` 才可选执行），`scripts\package.bat` 不再提权、不再打包证书/部署脚本，exe 放任意位置直接运行。
+- **新增 `src/uia_topmost.cpp` / `include/uia_topmost.h`**（思路取自 `E:\海豹\权限和进程\UIAccess置顶.cpp`）：
+  - **Windows 版本判断**：`RtlGetVersion` 读真实版本；Z 序分层（`ZBID_*`，最高层 `ZBID_UIACCESS`）从 Windows 8 (6.2) 才引入。`< 6.2`（Win7 及以下）直接跳过令牌流程，普通 `HWND_TOPMOST` 本身即最顶层。
+  - **Win8+ 自动链路**：管理员阶段（启用 SeDebug）取同会话 `winlogon.exe`（优先；Win8.1+ lsass 为 PPL）或 `lsass.exe` 的 SYSTEM 令牌 → `CreateProcessWithTokenW` 启动 SYSTEM 辅助阶段 `--uia-sys=<PID>` → 辅助阶段启用 `SeTcbPrivilege`，复制阶段 0 的管理员令牌并置 `TokenUIAccess=TRUE`（回退顺序：explorer 令牌 → 自身 SYSTEM 令牌）→ 启动最终进程 `--uia-final`。
+  - 最终进程令牌 = 原管理员令牌 + UIAccess（保留管理员权限、用户 HKCU 与网络凭据），窗口进入 `ZBID_UIACCESS`，原有 `SetWindowPos(HWND_TOPMOST)` / `ForceTopmost` / 100ms 轮询即可压过极域全屏广播/黑屏与任务管理器。
+  - **回退安全**：阶段 0 等待辅助进程退出码（0=已交棒则退出自身）；辅助失败、`-s` 以外的未提权用户取消 UAC 时继续以普通置顶运行；`--uia-final` 与 `TokenUIAccess` 双重检查避免重启循环。-s 启动的 SYSTEM 实例会再给自身令牌副本开 UIAccess。
+  - 程序启动信息（系统菜单「显示程序日志」）新增一行“置顶模式：”，显示当前档位。
+- 启动参数解析改为遍历全部参数（`-s` / `-net` 可出现在任意位置，修复无参数时越界读 `argv[1]`）。
+
+---
+
+## v1.3.2-Seal（海豹魔改版）— 2026-12-19
+
+> 本版为 **极域工具包 V1.3.2 的海豹魔改版**，在原版（小流汗黄豆 & Jsenn123）基础上加入 DLL 注入增强，并修复广播窗口控制与自动退出黑屏。
+
+### 新增
+
+- **DLL 注入功能面板**：内置 7 个 32 位注入模块（ProcAlert / BlockCreateProc / UnlockInput / InputGuard / BlockKill / BroadcastCtrl / HideCapture），默认全开，仅注入极域学生端，极域重启后自动补注入。
+- **自动退出黑屏重做**：不再隐藏/关闭黑屏窗口，而是将其变为带标题栏按钮的普通窗口（可拖动/缩放/最小化，非全屏非置顶）；标题栏与 Esc 在“窗口化非置顶 <-> 全屏置顶”间切换。
+- **黑屏窗口进程内保护（BlackGuard）**：拦截应用对黑屏窗口的 `SetWindowLong`/`SetWindowPos` 全屏置顶重述，避免窗口反复变大抖动；工具包 40ms 轮询兜底。
+- 版本标识统一为 `1.3.2-Seal`，界面/关于/文档均改称“极域工具包 V1.3.2 海豹魔改版”。
+
+### 修复
+
+- **取消注入 BroadcastCtrl 卡顿**：卸载耗时由约 3 秒降至 0.1 秒内（事件唤醒线程退出 + 退出前恢复子类化/卸载 MinHook）。
+- **学生端截屏被压成 1400x900/1440x900**：移除对任意窗口的 MoveWindow/尺寸钳制，钩子仅作用于广播窗口自身，截屏窗口保持原尺寸。
+- **广播窗口控制误伤黑屏窗口**：目标查找排除标题含“黑屏”或带 `SealBlackWindowed` 属性的窗口。
+- **低级键盘/鼠标钩子线程**：改为持有消息循环的常驻钩子，避免 25ms 反复安装/卸载拖住系统钩子链，Esc 切换恢复正常。
+
+---
+
 ## v1.3.2 — 2026-11-22
 
 > 本版修复 **点「解禁系统程序」崩溃** 以及 **主面板闪一下就消失** 的问题。

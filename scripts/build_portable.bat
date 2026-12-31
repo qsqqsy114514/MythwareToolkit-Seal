@@ -103,21 +103,25 @@ set VERSION=v%VERSIONSTR%
 copy /Y res\sys_portable.manifest res\sys.manifest >nul
 
 echo.
-echo === Portable Build (%ARCH%, no signature needed) ===
-echo [ 1/12] resource.res
+echo === Portable Build (%ARCH%, UIAccess token z-order topmost, no signature needed) ===
+echo [ 1/16] resource.res
 %WR% -i res\resource.rc --input-format=rc -o %OBJDIR%\resource.res -O coff -I res -I include || goto :err
-echo [ 2/12] utils.o       & %CXX% -c src\utils.cpp     -o %OBJDIR%\utils.o     %CFLAGS% || goto :err
-echo [ 3/12] process.o     & %CXX% -c src\process.cpp   -o %OBJDIR%\process.o   %CFLAGS% || goto :err
-echo [ 4/12] bypass.o      & %CXX% -c src\bypass.cpp    -o %OBJDIR%\bypass.o    %CFLAGS% || goto :err
-echo [ 5/12] assistant.o   & %CXX% -c src\assistant.cpp -o %OBJDIR%\assistant.o %CFLAGS% || goto :err
-echo [ 6/12] mythware.o    & %CXX% -c src\mythware.cpp  -o %OBJDIR%\mythware.o  %CFLAGS% || goto :err
-echo [ 7/12] hooks.o       & %CXX% -c src\hooks.cpp     -o %OBJDIR%\hooks.o     %CFLAGS% || goto :err
-echo [ 8/12] psd.o         & %CXX% -c src\psd.cpp       -o %OBJDIR%\psd.o       %CFLAGS% || goto :err
-echo [ 9/12] ui.o          & %CXX% -c src\ui.cpp        -o %OBJDIR%\ui.o        %CFLAGS% || goto :err
-echo [10/12] floating.o    & %CXX% -c src\floating.cpp  -o %OBJDIR%\floating.o  %CFLAGS% || goto :err
-echo [11/12] main.o        & %CXX% -c src\main.cpp      -o %OBJDIR%\main.o      %CFLAGS% || goto :err
-echo [12/12] Linking...
-%CXX% %OBJDIR%\main.o %OBJDIR%\utils.o %OBJDIR%\process.o %OBJDIR%\bypass.o %OBJDIR%\assistant.o %OBJDIR%\mythware.o %OBJDIR%\hooks.o %OBJDIR%\psd.o %OBJDIR%\ui.o %OBJDIR%\floating.o %OBJDIR%\resource.res -o %OUTDIR%\MythwareToolkit.%VERSION%.%ARCH%.Portable.exe %LFLAGS% || goto :err
+echo [ 2/16] utils.o       & %CXX% -c src\utils.cpp     -o %OBJDIR%\utils.o     %CFLAGS% || goto :err
+echo [ 3/16] process.o     & %CXX% -c src\process.cpp   -o %OBJDIR%\process.o   %CFLAGS% || goto :err
+echo [ 4/16] bypass.o      & %CXX% -c src\bypass.cpp    -o %OBJDIR%\bypass.o    %CFLAGS% || goto :err
+echo [ 5/16] assistant.o   & %CXX% -c src\assistant.cpp -o %OBJDIR%\assistant.o %CFLAGS% || goto :err
+echo [ 6/16] mythware.o    & %CXX% -c src\mythware.cpp  -o %OBJDIR%\mythware.o  %CFLAGS% || goto :err
+echo [ 7/16] hooks.o       & %CXX% -c src\hooks.cpp     -o %OBJDIR%\hooks.o     %CFLAGS% || goto :err
+echo [ 8/16] psd.o         & %CXX% -c src\psd.cpp       -o %OBJDIR%\psd.o       %CFLAGS% || goto :err
+echo [ 9/16] ui.o          & %CXX% -c src\ui.cpp        -o %OBJDIR%\ui.o        %CFLAGS% || goto :err
+echo [10/16] floating.o    & %CXX% -c src\floating.cpp  -o %OBJDIR%\floating.o  %CFLAGS% || goto :err
+echo [11/16] payload.o     & %CXX% -c src\payload.cpp   -o %OBJDIR%\payload.o   %CFLAGS% || goto :err
+echo [12/16] payload_ui.o  & %CXX% -c src\payload_ui.cpp -o %OBJDIR%\payload_ui.o %CFLAGS% || goto :err
+echo [13/16] netunlock_enhanced.o & %CXX% -c src\netunlock_enhanced.cpp -o %OBJDIR%\netunlock_enhanced.o %CFLAGS% || goto :err
+echo [14/16] uia_topmost.o & %CXX% -c src\uia_topmost.cpp -o %OBJDIR%\uia_topmost.o %CFLAGS% || goto :err
+echo [15/16] main.o        & %CXX% -c src\main.cpp      -o %OBJDIR%\main.o      %CFLAGS% || goto :err
+echo [16/16] Linking...
+%CXX% %OBJDIR%\main.o %OBJDIR%\utils.o %OBJDIR%\process.o %OBJDIR%\bypass.o %OBJDIR%\assistant.o %OBJDIR%\mythware.o %OBJDIR%\hooks.o %OBJDIR%\psd.o %OBJDIR%\ui.o %OBJDIR%\floating.o %OBJDIR%\payload.o %OBJDIR%\payload_ui.o %OBJDIR%\netunlock_enhanced.o %OBJDIR%\uia_topmost.o %OBJDIR%\resource.res -o %OUTDIR%\MythwareToolkit.%VERSION%.%ARCH%.Portable.exe %LFLAGS% || goto :err
 
 copy /Y res\sys_original.manifest res\sys.manifest >nul 2>nul
 if not exist res\sys.manifest copy /Y res\sys_original.manifest res\sys.manifest >nul 2>nul

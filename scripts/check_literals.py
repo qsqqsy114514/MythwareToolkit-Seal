@@ -42,6 +42,11 @@ ALLOW = [
     # mythware.cpp 的窗口标题常量表，同 bypass.cpp：存 UTF-8，在
     # EnumWindowsProc 里用 AS() 转好再拿去和 GetWindowTextA 的 ACP 字节比较。
     ("src/mythware.cpp", 4, 4, "窗口标题常量表，EnumWindowsProc 中已 AS()"),
+    # 黑屏候选枚举里用宽字符比较（GetWindowTextW + wcscmp），不走 ANSI API。
+    ("src/mythware.cpp", 351, 351, "宽字符标题比较，Unicode API"),
+
+    # payload.cpp 的静态项表：name 为 UTF-8 显示名，payload_ui.cpp 创建控件时统一 UA()。
+    ("src/payload.cpp", 18, 26, "DLL 面板静态显示名表，显示处已 UA()"),
 ]
 
 
