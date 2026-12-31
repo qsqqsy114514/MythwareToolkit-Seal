@@ -14,7 +14,7 @@
 //      重新拉成全屏尺寸的调用，避免来回抖动与显示不全；
 //    - 卸载时把广播窗口恢复成接管前的原始样式/位置（恢复全屏），系统菜单项移除。
 //
-//  右键系统菜单：销毁窗口 / 置顶窗口 / 取消置顶 / 全屏窗口 / 取消全屏
+//  右键系统菜单：全屏化 / 窗口化 / 销毁窗口
 //  黑屏保护：对带 SealBlackWindowed 属性的黑屏窗口继续拦截 SetWindowPos/SetWindowLong，
 //            防止黑屏窗口被应用拉回全屏/置顶（与工具包/客户端的黑屏窗口化配合）。
 // ============================================================================
@@ -32,11 +32,9 @@
 #include <wchar.h>
 
 // ========== 常量 ==========
-#define IDM_BC_DESTROY        0xFF00
-#define IDM_BC_TOPMOST        0xFF01
-#define IDM_BC_NOTOPMOST      0xFF02
-#define IDM_BC_FULLSCREEN     0xFF03
-#define IDM_BC_EXITFULLSCREEN 0xFF04
+#define IDM_BC_DESTROY        0xFF00   // 销毁窗口
+#define IDM_BC_FULLSCREEN     0xFF01   // 全屏化（全屏 + 置顶，内容铺满）
+#define IDM_BC_WINDOWED       0xFF02   // 窗口化（非全屏、非置顶，内容等比居中）
 
 #define MENU_PROP             L"HiddenMenuAdded"     // 与工具包/客户端保持同名，用于黑屏逻辑互斥
 #define LOG_FILE_NAME         L"broadcast_ctrl_log.txt"
@@ -559,13 +557,12 @@ static void AddBroadcastMenu(HWND hWnd) {
     }
     g_menuBaseCount = GetMenuItemCount(hMenu);
     if (g_menuBaseCount < 0) g_menuBaseCount = 0;
+    // 只保留三个动作：全屏化 / 窗口化 / 销毁窗口（不再把置顶与全屏拆成独立项）
+    AppendMenuW(hMenu, MF_SEPARATOR, 0, NULL);
+    AppendMenuW(hMenu, MF_STRING, IDM_BC_FULLSCREEN, L"全屏化");
+    AppendMenuW(hMenu, MF_STRING, IDM_BC_WINDOWED, L"窗口化");
     AppendMenuW(hMenu, MF_SEPARATOR, 0, NULL);
     AppendMenuW(hMenu, MF_STRING, IDM_BC_DESTROY, L"销毁窗口");
-    AppendMenuW(hMenu, MF_STRING, IDM_BC_TOPMOST, L"置顶窗口");
-    AppendMenuW(hMenu, MF_STRING, IDM_BC_NOTOPMOST, L"取消置顶");
-    AppendMenuW(hMenu, MF_SEPARATOR, 0, NULL);
-    AppendMenuW(hMenu, MF_STRING, IDM_BC_FULLSCREEN, L"全屏窗口");
-    AppendMenuW(hMenu, MF_STRING, IDM_BC_EXITFULLSCREEN, L"取消全屏");
     DrawMenuBar(hWnd);
     SetPropW(hWnd, MENU_PROP, (HANDLE)1);
     g_menuAdded = TRUE;
@@ -849,6 +846,18 @@ static LRESULT CALLBACK TargetWndProc(HWND hWnd, UINT uMsg, WPARAM wParam, LPARA
 
         if (uMsg == WM_SYSCOMMAND) {
             WORD cmd = LOWORD(wParam);
+            if (cmd == IDM_BC_FULLSCREEN) {
+                if (InterlockedCompareExchange(&g_savedState, 0, 0) != 0)
+                    ApplyFullscreen(hWnd);
+                BcLog(L"[Menu] 全屏化 hwnd=%p", hWnd);
+                return 0;
+            }
+            if (cmd == IDM_BC_WINDOWED) {
+                if (InterlockedCompareExchange(&g_savedState, 0, 0) != 0)
+                    ApplyWindowed(hWnd, false);
+                BcLog(L"[Menu] 窗口化 hwnd=%p", hWnd);
+                return 0;
+            }
             if (cmd == IDM_BC_DESTROY) {
                 BcLog(L"[Menu] 销毁广播窗口 hwnd=%p", hWnd);
                 BOOL ok = DestroyWindow(hWnd);
@@ -863,42 +872,6 @@ static LRESULT CALLBACK TargetWndProc(HWND hWnd, UINT uMsg, WPARAM wParam, LPARA
                         DestroyWindow(hParent);
                     }
                 }
-                return 0;
-            }
-            if (cmd == IDM_BC_TOPMOST) {
-                InterlockedExchange(&g_forceTopmost, 1);
-                InterlockedExchange(&g_topState, 1);
-                InterlockedIncrement(&g_internalOp);
-                if (pSetWindowPos)
-                    pSetWindowPos(hWnd, HWND_TOPMOST, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
-                else
-                    SetWindowPos(hWnd, HWND_TOPMOST, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
-                InterlockedDecrement(&g_internalOp);
-                BcLog(L"[Menu] 置顶窗口 hwnd=%p", hWnd);
-                return 0;
-            }
-            if (cmd == IDM_BC_NOTOPMOST) {
-                InterlockedExchange(&g_forceTopmost, 1);
-                InterlockedExchange(&g_topState, 0);
-                InterlockedIncrement(&g_internalOp);
-                if (pSetWindowPos)
-                    pSetWindowPos(hWnd, HWND_NOTOPMOST, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
-                else
-                    SetWindowPos(hWnd, HWND_NOTOPMOST, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
-                InterlockedDecrement(&g_internalOp);
-                BcLog(L"[Menu] 取消置顶 hwnd=%p", hWnd);
-                return 0;
-            }
-            if (cmd == IDM_BC_FULLSCREEN) {
-                if (InterlockedCompareExchange(&g_savedState, 0, 0) != 0)
-                    ApplyFullscreen(hWnd);
-                BcLog(L"[Menu] 全屏窗口 hwnd=%p", hWnd);
-                return 0;
-            }
-            if (cmd == IDM_BC_EXITFULLSCREEN) {
-                if (InterlockedCompareExchange(&g_savedState, 0, 0) != 0)
-                    ApplyWindowed(hWnd, false);
-                BcLog(L"[Menu] 取消全屏 hwnd=%p", hWnd);
                 return 0;
             }
         }

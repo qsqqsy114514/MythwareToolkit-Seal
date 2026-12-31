@@ -8,7 +8,7 @@ void KillStudentAssistant() {
                   UA("SOFTWARE\\WOW6432Node\\ZM软件工作室\\学生机房管理助手"),
                   0, KEY_QUERY_VALUE | KEY_WOW64_32KEY, &retKey);
     // 必须先判断打开结果：失败时 retKey 是垃圾值，查询/关闭它都可能直接崩
-    if (ret != ERROR_SUCCESS) { ge; SetWindowText(TxOut, UA("执行失败，可能未安装学生机房管理助手")); return; }
+    if (ret != ERROR_SUCCESS) { ge; SetStatusText(UA("执行失败，可能未安装学生机房管理助手")); return; }
     DWORD size = sizeof(version);
     RegQueryValueEx(retKey, "Version", NULL, NULL, (LPBYTE)&version, &size);
     RegCloseKey(retKey);
@@ -104,5 +104,5 @@ void KillStudentAssistant() {
     KillAllProcessWithName("jfglzs.exe", KILL_DEFAULT);
     KillAllProcessWithName("jfglzsp.exe", KILL_DEFAULT);
     KillAllProcessWithName("jfglzsn.exe", KILL_DEFAULT);
-    SetWindowText(TxOut, UA("执行成功"));
+    SetStatusText(UA("执行成功"));
 }

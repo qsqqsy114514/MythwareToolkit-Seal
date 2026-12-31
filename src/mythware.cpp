@@ -116,9 +116,13 @@ void UpdateMythwareStatus() {
             DWORD sz = sizeof(mwVer);
             RegQueryValueEx(hkVer, "Version", NULL, NULL, (LPBYTE)mwVer, &sz);
             RegCloseKey(hkVer);
+            mwVer[sizeof(mwVer) - 1] = 0;
         }
-        char buf[160];
-        sprintf(buf, "%s[PID:%d] v%s", show.c_str(), int(id), mwVer);
+        char buf[192];
+        if (mwVer[0])
+            sprintf(buf, "%s[PID:%d] v%s", show.c_str(), int(id), mwVer);
+        else
+            sprintf(buf, "%s[PID:%d]", show.c_str(), int(id));
         SendMessage(TxOut, SB_SETTEXT, 1, LPARAM(buf));
         SetWindowText(BtKmw, UA("杀掉极域"));
     }
@@ -233,55 +237,20 @@ static void BcLayoutApply(HWND top, const BC_LAYOUT* L) {
     }
 }
 
-// 兜底切换：DLL 不在时直接改窗口样式/位置并等比缩放内容子窗口。返回 true=当前为窗口化
-static bool FallbackToggleBroadcast(HWND h) {
-    if (!h || !IsWindow(h)) return false;
-    LONG style = GetWindowLongA(h, GWL_STYLE);
-    bool windowed = (style & WS_CAPTION) == WS_CAPTION && (style & WS_SIZEBOX) != 0;
-    static BC_LAYOUT s_layout;
-    static bool s_layoutValid = false;
-    // 全屏状态下重新采集布局（最接近极域原始全屏布局），窗口化状态沿用上次全屏采集结果
-    if (!windowed) {
-        BcLayoutCapture(h, &s_layout);
-        s_layoutValid = s_layout.count > 0;
-    } else if (!s_layoutValid) {
-        BcLayoutCapture(h, &s_layout);
-        s_layoutValid = s_layout.count > 0;
-    }
-
-    LONG keep = style & (WS_CLIPSIBLINGS | WS_CLIPCHILDREN);
-    LONG ex = GetWindowLongA(h, GWL_EXSTYLE);
-    if (!windowed) {
-        RECT wa = { 0, 0, 0, 0 };
-        SystemParametersInfoA(SPI_GETWORKAREA, 0, &wa, 0);
-        int aw = wa.right - wa.left, ah = wa.bottom - wa.top;
-        if (aw <= 0) aw = GetSystemMetrics(SM_CXSCREEN);
-        if (ah <= 0) ah = GetSystemMetrics(SM_CYSCREEN);
-        int w = aw - 120; if (w > 1280) w = 1280; if (w < 480) w = aw;
-        int hh = ah - 120; if (hh > 800) hh = 800; if (hh < 360) hh = ah;
-        int x = wa.left + (aw - w) / 2, y = wa.top + (ah - hh) / 2;
-        SetWindowLongA(h, GWL_STYLE, keep | WS_OVERLAPPEDWINDOW | WS_VISIBLE);
-        SetWindowLongA(h, GWL_EXSTYLE, (ex & ~WS_EX_TOPMOST) | WS_EX_APPWINDOW);
-        SetWindowPos(h, HWND_NOTOPMOST, x, y, w, hh, SWP_FRAMECHANGED | SWP_SHOWWINDOW);
-        if (s_layoutValid) BcLayoutApply(h, &s_layout);
-        return true;
-    }
-
-    // 切回全屏置顶
-    SetWindowLongA(h, GWL_STYLE, keep | WS_POPUP | WS_VISIBLE);
-    SetWindowLongA(h, GWL_EXSTYLE, ex | WS_EX_TOPMOST);
-    SetWindowPos(h, HWND_TOPMOST, 0, 0, GetSystemMetrics(SM_CXSCREEN),
-                 GetSystemMetrics(SM_CYSCREEN), SWP_FRAMECHANGED | SWP_SHOWWINDOW);
-    if (s_layoutValid) BcLayoutApply(h, &s_layout);
-    return false;
-}
-
+// ─────────────────────────────────────────────────────────────
+// 广播窗口 窗口化/全屏化：完全交给已注入的 BroadcastCtrl.dll
+//   - 向广播窗口发注册消息 BroadcastCtrl.Toggle，由 DLL 在窗口所属 UI 线程内自主切换
+//     （窗口化/全屏化 + 内容子窗口等比缩放 + 防回弹）；
+//   - 原版工具包自带的“广播窗口化”开关是给广播窗口发 WM_COMMAND 1004 模拟点击极域
+//     自带的 1004 按钮，会和 DLL 的接管互相打架，已彻底停用（同时删掉工具包内置兜底）：
+//     工具包不再改广播窗口的样式/位置/子窗口，也不再碰 1004；DLL 未接管时只提示先注入。
+// ─────────────────────────────────────────────────────────────
 void ToggleBroadcastWindow() {
     if (!hBdCst || !IsWindow(hBdCst)) UpdateMythwareStatus();
     LOG_INFO("ToggleBroadcastWindow: hBdCst=%p", hBdCst);
-    if (!hBdCst || !IsWindow(hBdCst)) { SetWindowText(TxOut, UA("未找到广播窗口")); return; }
+    if (!hBdCst || !IsWindow(hBdCst)) { SetStatusText(UA("未找到广播窗口")); return; }
 
-    // 1) 交给已注入的 BroadcastCtrl.dll（同进程注册消息；返回值 1=窗口化 2=全屏，0=未接管）
+    // 交给已注入的 BroadcastCtrl.dll（同进程注册消息；返回值 1=窗口化 2=全屏，0=未接管）
     static UINT s_msgToggle = RegisterWindowMessageA("BroadcastCtrl.Toggle");
     DWORD_PTR result = 0;
     if (s_msgToggle &&
@@ -289,14 +258,14 @@ void ToggleBroadcastWindow() {
                             SMTO_ABORTIFHUNG | SMTO_BLOCK, 800, &result) &&
         (result == 1 || result == 2)) {
         LOG_INFO("ToggleBroadcastWindow: DLL handled -> %s", result == 1 ? "windowed" : "fullscreen");
-        SetWindowText(TxOut, result == 1 ? UA("窗口化完成") : UA("全屏化完成"));
+        SetStatusText(result == 1 ? UA("窗口化完成") : UA("全屏化完成"));
         return;
     }
 
-    // 2) DLL 未接管：工具包直接兜底，不碰 1004 控件
-    bool windowed = FallbackToggleBroadcast(hBdCst);
-    LOG_INFO("ToggleBroadcastWindow: fallback -> %s", windowed ? "windowed" : "fullscreen");
-    SetWindowText(TxOut, windowed ? UA("窗口化完成") : UA("全屏化完成"));
+    // DLL 未注入 / 尚未接管：不再用工具包自带逻辑改窗口（避免与 DLL 冲突），只提示
+    LOG_WARN("ToggleBroadcastWindow: BroadcastCtrl.dll not handling (result=%llu)",
+             (unsigned long long)result);
+    SetStatusText(UA("请先在注入面板勾选「广播窗口控制」"));
 }
 
 void ControlMythware(BOOL kill) {
@@ -309,25 +278,25 @@ void ControlMythware(BOOL kill) {
         KillProcess(GetProcessIDFromName("GATESRV.exe"), KILL_FORCE);
         Sleep(50);
         if (pid && KillProcess(pid, KILL_FORCE)) {
-            SetWindowText(TxOut, UA("执行成功"));
+            SetStatusText(UA("执行成功"));
             Sleep(100);
             UpdateMythwareStatus();
-        } else { ge; SetWindowText(TxOut, UA("执行失败")); }
+        } else { ge; SetStatusText(UA("执行失败")); }
     } else {
         HKEY retKey = NULL; char szPath[MAX_PATH * 2] = {};
         LONG ret = RegOpenKeyEx(HKEY_LOCAL_MACHINE,
                       "SOFTWARE\\TopDomain\\e-Learning Class Standard\\1.00",
                       0, KEY_QUERY_VALUE | KEY_WOW64_32KEY, &retKey);
         // 打开失败时 retKey 不可用，不能再 RegCloseKey
-        if (ret != ERROR_SUCCESS) { ge; SetWindowText(TxOut, UA("获取路径失败")); return; }
+        if (ret != ERROR_SUCCESS) { ge; SetStatusText(UA("获取路径失败")); return; }
         DWORD dataLong = MAX_PATH * 2, type = REG_SZ;
         ret = RegQueryValueEx(retKey, "TargetDirectory", 0, &type, LPBYTE(szPath), &dataLong);
         RegCloseKey(retKey);
-        if (ret != ERROR_SUCCESS) { ge; SetWindowText(TxOut, UA("获取路径失败")); return; }
+        if (ret != ERROR_SUCCESS) { ge; SetStatusText(UA("获取路径失败")); return; }
         HWND hwndShell = FindWindow("Shell_TrayWnd", NULL); DWORD pid;
         GetWindowThreadProcessId(hwndShell, &pid);
         HANDLE handle = OpenProcess(PROCESS_QUERY_INFORMATION, FALSE, pid);
-        if (!handle) { SetWindowText(TxOut, UA("无法获取桌面进程")); return; }
+        if (!handle) { SetStatusText(UA("无法获取桌面进程")); return; }
         HANDLE token;
         OpenProcessToken(handle, TOKEN_DUPLICATE, &token);
         DuplicateTokenEx(token, MAXIMUM_ALLOWED, NULL, SecurityIdentification, TokenPrimary, &token);
@@ -340,11 +309,11 @@ void ControlMythware(BOOL kill) {
                             CREATE_NEW_PROCESS_GROUP | NORMAL_PRIORITY_CLASS,
                             NULL, NULL, &si, &pi);
         if (bResult) {
-            SetWindowText(TxOut, UA("启动成功"));
+            SetStatusText(UA("启动成功"));
             CloseHandle(pi.hProcess); CloseHandle(pi.hThread);
             Sleep(100); UpdateMythwareStatus();
         }
-        else { ge; SetWindowText(TxOut, UA("启动失败")); }
+        else { ge; SetStatusText(UA("启动失败")); }
         CloseHandle(handle); CloseHandle(token);
     }
 }
@@ -639,10 +608,10 @@ void BlackScreenToggleForeground() {
     if (idx < 0) return;
     if (g_blackWins[idx].fullscreen) {
         ApplyBlackWindowed(idx, false);
-        if (TxOut) SetWindowText(TxOut, UA("黑屏窗口：已切换为窗口化"));
+        if (TxOut) SetStatusText(UA("黑屏窗口：已切换为窗口化"));
     } else {
         ApplyBlackFullscreen(idx);
-        if (TxOut) SetWindowText(TxOut, UA("黑屏窗口：已切换为全屏置顶"));
+        if (TxOut) SetStatusText(UA("黑屏窗口：已切换为全屏置顶"));
     }
 }
 
@@ -726,5 +695,5 @@ void ExitBlackScreen(bool interactive) {
             ApplyBlackWindowed(i, false);
     }
     if (interactive && TxOut)
-        SetWindowText(TxOut, any ? UA("黑屏已窗口化（标题栏/Esc 可调）") : UA("未检测到黑屏窗口"));
+        SetStatusText(any ? UA("黑屏已窗口化（标题栏/Esc 可调）") : UA("未检测到黑屏窗口"));
 }

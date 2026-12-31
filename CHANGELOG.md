@@ -1,5 +1,19 @@
 # 更新日志
 
+## 2026-12-31（晚）· 状态栏修复 / 右键菜单精简 / 工具包内置广播控制停用
+
+### 修复
+- **底部状态栏不更新**：状态栏是 `msctls_statusbar32`，原代码用 `SetWindowText(TxOut, ...)` 改文本对分格状态栏不生效（只改窗口标题文本，不刷新格子）。新增 `SetStatusText()`（`SB_SETTEXT` part 0），全项目 45 处 `SetWindowText(TxOut, ...)` 统一替换；右格极域状态仍走 `SB_SETTEXT` part 1。
+- **“极域运行中[PID:xxxx] v” 尾部多余字符**：未读到极域版本号（注册表无 `Version`）时格式串 `"%s[PID:%d] v%s"` 仍拼出尾部 “ v”。改为只有读到版本号才追加 ` v<版本>`。
+- **工具包内置广播控制与 DLL 冲突**：原版点击「广播窗口化」是给广播窗口发 `WM_COMMAND 1004` 模拟点击极域自带 1004 按钮，会与 BroadcastCtrl.dll 的接管互相打架；删除 `FallbackToggleBroadcast` 兜底，`ToggleBroadcastWindow()` 只发注册消息 `BroadcastCtrl.Toggle`，DLL 未接管时只提示先勾选「广播窗口控制」。工具包自身不再改广播窗口样式 / 子窗口布局。
+- **右键菜单精简**：BroadcastCtrl.dll 系统菜单由 5 项（销毁窗口 / 置顶窗口 / 取消置顶 / 全屏窗口 / 取消全屏）改为 3 项：**全屏化 / 窗口化 / 销毁窗口**（`IDM_BC_FULLSCREEN 0xFF01` 全屏 + 置顶、内容铺满；`IDM_BC_WINDOWED 0xFF02` 窗口化非置顶、内容等比居中；`IDM_BC_DESTROY 0xFF00` 销毁）。
+
+### 验证
+- 靶场 `StudentMain.exe` + 新 DLL：57 项全部通过（含菜单仅 3 项、全屏化 / 窗口化动作、销毁窗口后靶场进程存活）。
+- 工具包 + 靶场联合：工具包自动注入 DLL 后广播窗口被窗口化；点主界面开关经 DLL 切全屏 / 窗口化且经周期重申不回弹；状态栏左格随操作更新（截图确认）、右格显示「极域运行中[PID:xxxx]」无多余 v。
+
+---
+
 ## 2026-12-31 · BroadcastCtrl.dll v2（不再依赖 1004）+ 卸载协议
 
 ### 重写 `dll/src/BroadcastCtrl.cpp`

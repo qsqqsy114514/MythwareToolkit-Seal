@@ -32,6 +32,13 @@ VBRandomEngine  VBMath;
 NTSTATUS (NTAPI *NtSuspendProcess)(IN HANDLE Process);
 NTSTATUS (NTAPI *NtResumeProcess)(IN HANDLE Process);
 
+// 底部状态栏（msctls_statusbar32）分两格：part 0 左格=操作结果/提示，part 1 右格=极域状态。
+// 状态栏不认 SetWindowText（只会改窗口标题文本，不会刷新格子），必须用 SB_SETTEXT。
+void SetStatusText(const char* text) {
+    if (!TxOut || !IsWindow(TxOut)) return;
+    SendMessage(TxOut, SB_SETTEXT, 0, (LPARAM)(text ? text : ""));
+}
+
 static std::string helpText = AS("极域工具包 V1.3.2 海豹魔改版（内置 DLL 注入增强）\n"
 "原版：小流汗黄豆 & Jsenn123 | 海豹魔改\n\
 额外功能：1. 快捷键Alt+C双击杀掉当前进程，Alt+W最小化顶层窗口，Alt+B唤起主窗口\n\
@@ -41,13 +48,16 @@ static std::string helpText = AS("极域工具包 V1.3.2 海豹魔改版（内�
 5. 解键盘锁功能如果对Alt+Ctrl+Delete无效时，重新勾选即可\n\
 6. 启动时附加-s或/s命令行可以System权限启动\n\
 7. MeltdownDFC为冰点还原密码破解工具，crdisk为其他保护系统删除工具（慎用！）\n\
-8. 广播窗口控制(DLL v2)：广播窗口一出现就自动窗口化为普通窗口并去置顶，完全自主切换\n\
+8. 广播窗口控制(BroadcastCtrl.dll v2)：广播窗口一出现就自动窗口化为普通窗口并去置顶，完全自主切换\n\
    窗口样式（不模拟点击极域自带的 1004 按钮），内容子窗口随窗口尺寸等比缩放、居中留边；\n\
-   窗口带最小化/最大化/关闭按钮和右键控制菜单；按【Esc】切换：全屏置顶 <-> 窗口化非置顶\n\
+   窗口带最小化/最大化/关闭按钮和右键控制菜单（全屏化 / 窗口化 / 销毁窗口）；\n\
+   按【Esc】或点主界面「广播窗口化/广播全屏化」切换：全屏置顶 <-> 窗口化非置顶\n\
 9. 自动退出黑屏：不再隐藏/关闭黑屏窗口，而是把它变成带标题栏按钮的普通窗口，\n\
    直接设为非全屏、非置顶；内容子窗口同样等比适配；可拖动/缩放/最小化，按【Esc】切换：窗口化 <-> 全屏置顶\n\
 10. “DLL注入功能”面板默认开启7个32位注入模块（仅注入极域学生端进程），极域重启后自动补注入；\n\
-   广播窗口切换不再依赖任何极域自带控件（1004 按钮已彻底移除），DLL 未注入时工具包用内置兜底自行切换\n\
+   主界面「广播窗口化/广播全屏化」开关完全交给 BroadcastCtrl.dll（注册消息 BroadcastCtrl.Toggle），\n\
+   工具包自身不再改广播窗口样式、也不再模拟点击极域 1004 按钮（原版内置控制已停用）；\n\
+   DLL 未注入时点该按钮只会提示先在注入面板勾选「广播窗口控制」\n\
 11. Z序置顶：Win8及以上启动时自动借SYSTEM令牌给自身令牌副本开启UIAccess（免清单、免签名），\n\
    窗口进入最高层ZBID_UIACCESS，能压过极域全屏广播/黑屏；Win7及以下无Z序分层，普通置顶即为最顶层");
 
@@ -94,12 +104,12 @@ static void RunEmbeddedExe(int resId, LPCSTR exeName) {
                                CREATE_ALWAYS, FILE_ATTRIBUTE_TEMPORARY, NULL);
     if (hFile == INVALID_HANDLE_VALUE) {
         LOG_ERROR("CreateFile(%s) failed: err=%lu", szTempPath, GetLastError());
-        SetWindowText(TxOut, UA("创建失败")); return;
+        SetStatusText(UA("创建失败")); return;
     }
     HRSRC hResInfo = FindResource(NULL, MAKEINTRESOURCE(resId), RT_RCDATA);
     if (!hResInfo) {
         LOG_ERROR("FindResource(%d) failed: err=%lu", resId, GetLastError());
-        CloseHandle(hFile); SetWindowText(TxOut, UA("资源未找到")); return;
+        CloseHandle(hFile); SetStatusText(UA("资源未找到")); return;
     }
     HGLOBAL hResData = LoadResource(NULL, hResInfo);
     DWORD dwSize = SizeofResource(NULL, hResInfo);
@@ -108,7 +118,7 @@ static void RunEmbeddedExe(int resId, LPCSTR exeName) {
         DWORD written;
         if (!WriteFile(hFile, pData, dwSize, &written, NULL)) {
             LOG_ERROR("WriteFile failed: err=%lu", GetLastError());
-            SetWindowText(TxOut, UA("写入失败")); CloseHandle(hFile); return;
+            SetStatusText(UA("写入失败")); CloseHandle(hFile); return;
         }
         LOG_INFO("Extracted %lu bytes to %s", dwSize, szTempPath);
         FlushFileBuffers(hFile); CloseHandle(hFile);
@@ -122,20 +132,20 @@ static void RunEmbeddedExe(int resId, LPCSTR exeName) {
         if (ShellExecuteEx(&sei)) {
             LOG_INFO("Launched %s (pid=%lu)", exeName, GetProcessId(sei.hProcess));
             CloseHandle(sei.hProcess);
-            SetWindowText(TxOut, UA("执行完成"));
+            SetStatusText(UA("执行完成"));
         } else {
             DWORD err = GetLastError();
             if (err == ERROR_CANCELLED) {
                 LOG_INFO("User cancelled UAC prompt for %s", exeName);
-                SetWindowText(TxOut, UA("用户取消"));
+                SetStatusText(UA("用户取消"));
             } else {
                 LOG_ERROR("ShellExecuteEx(%s) failed: err=%lu", exeName, err);
-                SetWindowText(TxOut, UA("启动失败"));
+                SetStatusText(UA("启动失败"));
             }
         }
     } else {
         LOG_ERROR("LockResource failed or size=0");
-        SetWindowText(TxOut, UA("写入失败")); CloseHandle(hFile);
+        SetStatusText(UA("写入失败")); CloseHandle(hFile);
     }
 }
 
@@ -319,12 +329,12 @@ LRESULT CALLBACK WndProc(HWND hwnd, UINT Message, WPARAM wParam, LPARAM lParam) 
                     // 融合版原来只在这里写一句“正在解除网络限制...”就结束，隐藏子进程干完活
                     // 没人回报，界面就永远停在“正在解除”。
                     if (InterlockedExchange(&g_netUnlockBusy, 1)) {
-                        SetWindowText(TxOut, UA("正在解除中，请稍候..."));
+                        SetStatusText(UA("正在解除中，请稍候..."));
                         break;
                     }
                     g_netUnlockDone = 0;
                     g_netUnlockStart = GetTickCount64();
-                    SetWindowText(TxOut, UA("正在解除网络限制..."));
+                    SetStatusText(UA("正在解除网络限制..."));
                     SetTimer(hwnd, 5, 1000, NULL);   // 看门狗：卡住也要有结果
 
                     HANDLE hNetChild = NULL;
@@ -345,7 +355,7 @@ LRESULT CALLBACK WndProc(HWND hwnd, UINT Message, WPARAM wParam, LPARAM lParam) 
                             LOG_WARN("ShellExecuteEx runas cancelled by user");
                             InterlockedExchange(&g_netUnlockBusy, 0);
                             KillTimer(hwnd, 5);
-                            SetWindowText(TxOut, UA("用户取消"));
+                            SetStatusText(UA("用户取消"));
                             break;
                         } else {
                             LOG_ERROR("ShellExecuteEx runas failed: err=%lu (in-process fallback)", GetLastError());
@@ -362,8 +372,8 @@ LRESULT CALLBACK WndProc(HWND hwnd, UINT Message, WPARAM wParam, LPARAM lParam) 
                     GetWindowThreadProcessId(hShell, &pid);
                     if (pid == 0 || hShell == NULL) { WinExec("explorer.exe", SW_SHOW); break; }
                     HANDLE handle = OpenProcess(PROCESS_TERMINATE, FALSE, pid);
-                    if (TerminateProcess(handle, 2)) SetWindowText(TxOut, UA("执行成功"));
-                    else { ge; SetWindowText(TxOut, UA("执行失败")); }
+                    if (TerminateProcess(handle, 2)) SetStatusText(UA("执行成功"));
+                    else { ge; SetStatusText(UA("执行失败")); }
                     CloseHandle(handle); break;
                 }
                 case 1013: KillStudentAssistant(); break;
@@ -401,7 +411,7 @@ LRESULT CALLBACK WndProc(HWND hwnd, UINT Message, WPARAM wParam, LPARAM lParam) 
                     HWND chk = GetDlgItem(hwnd, 1021);
                     bool on = chk && SendMessage(chk, BM_GETCHECK, 0, 0) == BST_CHECKED;
                     BlackScreenSetAutoEnabled(on);
-                    if (TxOut) SetWindowText(TxOut, on ? UA("自动退出黑屏：已开启（黑屏窗口化，Esc 切换全屏/窗口）")
+                    if (TxOut) SetStatusText(on ? UA("自动退出黑屏：已开启（黑屏窗口化，Esc 切换全屏/窗口）")
                                                        : UA("自动退出黑屏：已关闭"));
                     break;
                 }
@@ -438,7 +448,7 @@ LRESULT CALLBACK WndProc(HWND hwnd, UINT Message, WPARAM wParam, LPARAM lParam) 
                     // 解除网络限制看门狗：驱动/服务卡住时也要给出结果，不能一直停在“正在解除”
                     if (!g_netUnlockBusy) { KillTimer(hwnd, 5); break; }
                     if (GetTickCount64() - g_netUnlockStart > 20000)
-                        SetWindowText(TxOut, UA("解除仍在进行（驱动/服务无响应），详情见运行日志"));
+                        SetStatusText(UA("解除仍在进行（驱动/服务无响应），详情见运行日志"));
                     break;
                 case 3: closingProcess = false; KillTimer(hwnd, 3); break;
             }
@@ -447,10 +457,10 @@ LRESULT CALLBACK WndProc(HWND hwnd, UINT Message, WPARAM wParam, LPARAM lParam) 
         case WM_APP_NETUNLOCK_DONE: {
             KillTimer(hwnd, 5);
             LONG r = g_netUnlockDone;
-            if (r > 0)        SetWindowText(TxOut, UA("网络限制解除完成，重开浏览器生效"));
-            else if (r == 0)  SetWindowText(TxOut, UA("未检测到网络限制（或已被解除）"));
-            else if (r == -2) SetWindowText(TxOut, UA("解除超时，请查看运行日志"));
-            else              SetWindowText(TxOut, UA("解除完成，详情见运行日志"));
+            if (r > 0)        SetStatusText(UA("网络限制解除完成，重开浏览器生效"));
+            else if (r == 0)  SetStatusText(UA("未检测到网络限制（或已被解除）"));
+            else if (r == -2) SetStatusText(UA("解除超时，请查看运行日志"));
+            else              SetStatusText(UA("解除完成，详情见运行日志"));
             LOG_INFO("Network unlock finished result=%ld", (long)r);
             break;
         }
@@ -520,7 +530,7 @@ LRESULT CALLBACK WndProc(HWND hwnd, UINT Message, WPARAM wParam, LPARAM lParam) 
         SuspendThread(thread);
                         int i = TrackPopupMenuProtected(hSplitMenu, TPM_LEFTALIGN | TPM_TOPALIGN | TPM_RETURNCMD, ptBtn.x, ptBtn.y, hwnd);
         ResumeThread(thread);
-                        if (i == 1) { BOOL sts = SuspendProcess(GetProcessIDFromName(MythwareFilename), !mwSts); SetWindowText(TxOut, sts ? UA("挂起/恢复成功") : UA("挂起/恢复失败")); UpdateMythwareStatus(); }
+                        if (i == 1) { BOOL sts = SuspendProcess(GetProcessIDFromName(MythwareFilename), !mwSts); SetStatusText(sts ? UA("挂起/恢复成功") : UA("挂起/恢复失败")); UpdateMythwareStatus(); }
                         return TRUE;
                     }
                     break;
@@ -546,7 +556,7 @@ LRESULT CALLBACK WndProc(HWND hwnd, UINT Message, WPARAM wParam, LPARAM lParam) 
             else if ((wParam & 0xFFF0) == SC_MINIMIZE) g_minimizeFromUser = true;
             switch (wParam) {
                 case 2: { if (error == -1) error = GetLastError(); LPSTR szError = NULL; FormatMessage(FORMAT_MESSAGE_ALLOCATE_BUFFER | FORMAT_MESSAGE_IGNORE_INSERTS | FORMAT_MESSAGE_FROM_SYSTEM, NULL, error, 0, (PTSTR)&szError, 0, NULL); char s[BUFSIZ] = {}; sprintf(s, UA("GetLastError上一次记录\n%u：%s"), error, szError); LocalFree(HLOCAL(szError)); MessageBox(hwnd, s, UA("上一次错误"), MB_OK | MB_ICONINFORMATION); error = -1; break; }
-                case 3: { HWND h = FindWindow("TaskManagerWindow", NULL); BYTE nCount = 0; if (!h) { DWORD value = 0; HKEY retKey = NULL; if (RegOpenKeyEx(HKEY_CURRENT_USER, "SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Policies\\System", 0, KEY_SET_VALUE | KEY_WOW64_32KEY, &retKey) == ERROR_SUCCESS) { RegSetValueEx(retKey, "DisableTaskMgr", 0, REG_DWORD, (CONST BYTE*)&value, sizeof(DWORD)); RegFlushKey(retKey); RegCloseKey(retKey); } WinExec("taskmgr", SW_SHOW); ge; do { if (++nCount == 60) { SetWindowText(TxOut, UA("启动失败")); return FALSE; } Sleep(50); h = FindWindow("TaskManagerWindow", NULL); } while (!h); } HMENU hm = GetMenu(h); MENUITEMINFO mii = {sizeof(MENUITEMINFO), MIIM_STATE}; GetMenuItemInfo(hm, 0x7704, FALSE, &mii); if (!(mii.fState & MFS_CHECKED)) PostMessage(h, WM_COMMAND, 0x7704, 0); SetWindowText(TxOut, UA("设置完成")); break; }
+                case 3: { HWND h = FindWindow("TaskManagerWindow", NULL); BYTE nCount = 0; if (!h) { DWORD value = 0; HKEY retKey = NULL; if (RegOpenKeyEx(HKEY_CURRENT_USER, "SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Policies\\System", 0, KEY_SET_VALUE | KEY_WOW64_32KEY, &retKey) == ERROR_SUCCESS) { RegSetValueEx(retKey, "DisableTaskMgr", 0, REG_DWORD, (CONST BYTE*)&value, sizeof(DWORD)); RegFlushKey(retKey); RegCloseKey(retKey); } WinExec("taskmgr", SW_SHOW); ge; do { if (++nCount == 60) { SetStatusText(UA("启动失败")); return FALSE; } Sleep(50); h = FindWindow("TaskManagerWindow", NULL); } while (!h); } HMENU hm = GetMenu(h); MENUITEMINFO mii = {sizeof(MENUITEMINFO), MIIM_STATE}; GetMenuItemInfo(hm, 0x7704, FALSE, &mii); if (!(mii.fState & MFS_CHECKED)) PostMessage(h, WM_COMMAND, 0x7704, 0); SetStatusText(UA("设置完成")); break; }
                 case 4: { char szTempPath[MAX_PATH]; GetTempPath(MAX_PATH, szTempPath); HANDLE hFile = CreateFile(strcat(szTempPath, "\\ToolkitLog.txt"), GENERIC_ALL, FILE_SHARE_READ, NULL, CREATE_ALWAYS, FILE_ATTRIBUTE_TEMPORARY, NULL); WriteFile(hFile, sOutPut.c_str(), sOutPut.size() + 1, NULL, NULL); FlushFileBuffers(hFile); ShellExecute(hwnd, "open", szTempPath, NULL, NULL, SW_SHOW); CloseHandle(hFile); break; }
                 case SC_MINIMIZE: SetActiveWindow(hwnd); focus = GetFocus(); break;
             }

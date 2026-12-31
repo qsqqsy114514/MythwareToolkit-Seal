@@ -223,7 +223,7 @@ void UnlockSystemPrograms(HWND hwnd) {
         }
     }
 
-    SetWindowText(TxOut, UA("设置成功"));
+    SetStatusText(UA("设置成功"));
     if (cStatus) {
         // 去掉末尾的分隔符：按字节 pop_back 会在非 GBK 代码页下切坏汉字
         if (sMsg.size() >= sep.size() &&
@@ -278,7 +278,7 @@ void RemoveNetworkRestrictions() {
     }
     text = AS("解除网络限制：停止限网驱动");
     Println((text + AS(bStateM ? "成功" : "失败")).c_str());
-    SetWindowText(TxOut, UA("设置完成"));
+    SetStatusText(UA("设置完成"));
 }
 
 void RemoveUSBRestrictions(HWND hwnd) {
@@ -288,20 +288,20 @@ void RemoveUSBRestrictions(HWND hwnd) {
     UnhookWindowsHookEx(hCBTHook);
     if (id == IDYES) {
         LoadFltLib();
-        if (!pFilterConnect || !pFilterSend) { SetWindowText(TxOut, UA("设置失败：系统不支持")); return; }
+        if (!pFilterConnect || !pFilterSend) { SetStatusText(UA("设置失败：系统不支持")); return; }
         HANDLE hPort = NULL;
         HRESULT hResult = pFilterConnect(L"\\TDFileFilterPort", 0, NULL, 0, NULL, &hPort);
-        if (hResult || hPort <= (HANDLE)0 || GetLastError()) { error = hResult & 0x0000FFFF; SetWindowText(TxOut, UA("设置失败")); return; }
+        if (hResult || hPort <= (HANDLE)0 || GetLastError()) { error = hResult & 0x0000FFFF; SetStatusText(UA("设置失败")); return; }
         int lpInBuffer[4] = {8, 0, 0, 0};
         hResult = pFilterSend(hPort, lpInBuffer, 16, NULL, 0, NULL);
         ge; CloseHandle(hPort);
-        SetWindowText(TxOut, !hResult ? UA("设置完成") : UA("设置失败"));
+        SetStatusText(!hResult ? UA("设置完成") : UA("设置失败"));
     } else if (id == IDNO) {
         SC_HANDLE sc = OpenSCManager(NULL, NULL, SC_MANAGER_CONNECT);
         SC_HANDLE hFilt = OpenService(sc, "TDFileFilter", SERVICE_STOP | DELETE);
         SERVICE_STATUS ss = {};
-        if (ControlService(hFilt, SERVICE_CONTROL_STOP, &ss)) SetWindowText(TxOut, UA("设置成功"));
-        else { ge; SetWindowText(TxOut, UA("设置失败")); }
+        if (ControlService(hFilt, SERVICE_CONTROL_STOP, &ss)) SetStatusText(UA("设置成功"));
+        else { ge; SetStatusText(UA("设置失败")); }
         DeleteService(hFilt); CloseServiceHandle(sc); CloseServiceHandle(hFilt);
     }
 }

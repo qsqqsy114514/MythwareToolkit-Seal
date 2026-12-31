@@ -37,13 +37,13 @@ static void LinkUnlockInput(HWND hwnd, BOOL on) {
     if (on) {
         if (BtKbh) { SendMessage(BtKbh, BM_SETCHECK, BST_CHECKED, 0); SendMessage(hwnd, WM_COMMAND, CTRL_KBD_UNLOCK, 0); }
         if (BtCur) { SendMessage(BtCur, BM_SETCHECK, BST_CHECKED, 0); SendMessage(hwnd, WM_COMMAND, CTRL_MOUSE_UNLOCK, 0); }
-        if (TxOut) SetWindowText(TxOut, UA("解除输入锁定：已联动解键盘锁+解除鼠标限制"));
+        if (TxOut) SetStatusText(UA("解除输入锁定：已联动解键盘锁+解除鼠标限制"));
         LOG_INFO("UnlockInput linkage: kbd+mouse unlock enabled");
     } else {
         // 关闭时对称关闭两项，恢复极域对输入的控制
         if (BtKbh) { SendMessage(BtKbh, BM_SETCHECK, BST_UNCHECKED, 0); SendMessage(hwnd, WM_COMMAND, CTRL_KBD_UNLOCK, 0); }
         if (BtCur) { SendMessage(BtCur, BM_SETCHECK, BST_UNCHECKED, 0); SendMessage(hwnd, WM_COMMAND, CTRL_MOUSE_UNLOCK, 0); }
-        if (TxOut) SetWindowText(TxOut, UA("解除输入锁定：已关闭联动"));
+        if (TxOut) SetStatusText(UA("解除输入锁定：已关闭联动"));
         LOG_INFO("UnlockInput linkage: kbd+mouse unlock disabled");
     }
 }
