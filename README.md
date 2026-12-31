@@ -119,7 +119,7 @@ DLL 以 RCDATA 资源内嵌在工具包 EXE 中，运行时释放到 `%LOCALAPPD
 |---|---|---|---|---|
 | 2000 | `ProcAlert.dll` | 开 | 创建进程报警 / 弹窗审批 + 洪泛熔断 | `create_proc_alert_log.txt` |
 | 2001 | `BlockCreateProc.dll` | 开 | 禁止创建进程（直接拒绝） | `block_create_proc_log.txt` |
-| 2002 | `UnlockInput.dll` | 开 | 解除输入锁定（驱动锁 / 鼠标钳制 / 新钩子） | — |
+| 2002 | `UnlockInput.dll` | 开 | 解除输入锁定（驱动锁 / 鼠标钳制 / 新钩子） | `unlock_input_log.txt` |
 | 2003 | `InputGuard.dll` | 开 | 禁止输入注入（丢弃合成键鼠输入） | `input_guard_log.txt` |
 | 2004 | `BlockKill.dll` | 开 | 禁止结束极域进程（防杀） | `block_kill_log.txt` |
 | 2005 | `BroadcastCtrl.dll` | 开 | 广播窗口控制 + 黑屏窗口进程内保护 | `broadcast_ctrl_log.txt` |
@@ -138,6 +138,7 @@ DLL 以 RCDATA 资源内嵌在工具包 EXE 中，运行时释放到 `%LOCALAPPD
 - **Esc 双向切换**：窗口化非置顶 ↔ 全屏置顶（独立线程 `WH_KEYBOARD_LL` 低级键盘钩子，焦点在广播窗口或子控件上生效，吞掉按键避免应用误关窗）。
 - **内容等比缩放**：接管时采集所有后代窗口相对客户区的归一化布局，主内容子窗口按 16:9 居中适配，按钮等控件保持原像素尺寸按比例定位；全屏时铺满、窗口化时居中留边，不再显示不全。
 - **抗应用重申**：MinHook 拦截应用把广播窗口拉回全屏 / 置顶、把内容子窗口拉回全屏尺寸的调用，并改写为归一化后的期望矩形。
+- **焦点防抢占**：广播窗口被窗口化 / 最小化后，极域还会在进程内反复调 `SetForegroundWindow` / `ShowWindow(SW_SHOW)` / 不带 `SWP_NOACTIVATE` 的 `SetWindowPos` 把焦点抢回来——已全部拦截或改写（窗口化/最小化状态拦截 `SetForegroundWindow`、激活型 `ShowWindow` 改为不激活显示、`SetWindowPos` 自动补 `SWP_NOACTIVATE`，最小化窗口不会被拉起）；用户切到全屏（Esc / 菜单）后放行，极域前台自己属正常行为。日志前缀 `[Focus]`。
 - **日志**：`%TEMP%\broadcast_ctrl_log.txt`，前缀 `[Adopt] [Windowed] [Fullscreen] [Layout] [Guard] [Menu] [Esc] [BlackGuard] [Unload]`。
 - **统一入口与卸载**：注册消息 `BroadcastCtrl.Toggle`（`1=窗口化 / 2=全屏 / 0=未接管`）；卸载前发 `BroadcastCtrl.Unload`，返回 `0x1234` 后再 `FreeLibrary`，窗口恢复极域原样、菜单与属性清除、模块真正卸载。
 - **工具包侧不再自带兜底**：原版「广播窗口化」是给广播窗口发 `WM_COMMAND 1004` 模拟点击极域自带按钮，会与 DLL 接管冲突，已彻底停用（`FallbackToggleBroadcast` 已删除）；DLL 未注入时点主界面开关只提示先勾选「广播窗口控制」。注入面板控件 2005 勾选/取消即注入/卸载。
@@ -198,13 +199,16 @@ DLL 以 RCDATA 资源内嵌在工具包 EXE 中，运行时释放到 `%LOCALAPPD
 
 ### UnlockInput.dll —— 解除输入锁定
 
-- 注入极域进程后用 MinHook 只挂 4 个 `user32` API：
+- 注入极域进程后用 MinHook 挂 7 个 `user32` API：
   - `BlockInput` → 恒返回 `TRUE`，但不真正锁输入；
   - `ClipCursor` → 强制转调原始函数并传 `NULL`，任何鼠标钳制请求都变成解除钳制；
-  - `SetWindowsHookExA / W` → 返回 `NULL` + `ERROR_ACCESS_DENIED`，阻止极域再安装新钩子。
+  - `SetWindowsHookExA / W` → 返回 `NULL` + `ERROR_ACCESS_DENIED`，阻止极域再安装新钩子；
+  - `SetFocus` / `SetActiveWindow` / `SwitchToThisWindow` → 只拦「目标是已窗口化或最小化的广播/黑屏窗口」的调用（返回 `NULL` / 吞掉），焦点留在你正在用的窗口，打字不会再飞进广播窗口；全屏时完全放行。识别依据：`HiddenMenuAdded` / `SealBlackWindowed` 属性或已知窗口标题。
 - 安装完成后立即调原始 `BlockInput(FALSE)` / `ClipCursor(NULL)`，解除注入那一刻已经生效的输入锁与鼠标限制。
 - 已移除 v1 的“低级键盘钩子吞物理键 + SendInput 重发 + 500ms 看门狗”（经逆向验证对解锁无效，反而带来丢键 / 延迟）。
 - 与「屏蔽本地键鼠」（CIM2 / 浮冰客户端自己的低级钩子，属于服务端远程控制功能）互不冲突。
+- 日志：`%TEMP%\unlock_input_log.txt`（`[FocusGuard]` 前缀，按秒节流）。
+- 注意：`ShowWindow` / `SetWindowPos` / `SetForegroundWindow` 的焦点防护由 BroadcastCtrl.dll 负责——同一进程内两个 MinHook 实例挂钩同一 API，卸载顺序不一致会写坏入口字节导致极域进程崩溃，因此两 DLL 严格分工、互不重叠。
 
 ### InputGuard.dll —— 禁止输入注入
 

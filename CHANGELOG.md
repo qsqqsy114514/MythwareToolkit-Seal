@@ -1,5 +1,23 @@
 # 更新日志
 
+## 2026-12-31（深夜）· 焦点防抢占（UnlockInput v3 + BroadcastCtrl）
+
+### 背景
+广播窗口被窗口化甚至最小化后，极域仍在进程内反复调 `SetFocus` / `SetActiveWindow`（常配 `AttachThreadInput`）、`SwitchToThisWindow`、`SetForegroundWindow`、`ShowWindow(SW_SHOW)` 和不带 `SWP_NOACTIVATE` 的 `SetWindowPos` 把焦点抢回去，用户正在打的字会飞进广播窗口。
+
+### 改动
+- **UnlockInput.dll v3**：新增 `SetFocus` / `SetActiveWindow` / `SwitchToThisWindow` 三个焦点防护钩子——只拦「目标是已窗口化或最小化的广播/黑屏窗口」（`HiddenMenuAdded` / `SealBlackWindowed` 属性或已知标题识别）的调用，全屏放行；日志 `%TEMP%\unlock_input_log.txt`。
+- **BroadcastCtrl.dll**：`HookShowWindow` 把窗口化状态下应用的激活型命令（`SW_SHOW` / `SW_SHOWNORMAL` / `SW_RESTORE` 等）改写为 `SW_SHOWNOACTIVATE`（最小化时 `SW_SHOWMINNOACTIVE`，不再被拉起）；`HookSetWindowPos` 对窗口化/最小化目标自动补 `SWP_NOACTIVATE`；`HookSetForegroundWindow` 由无条件拒绝改为「全屏接管态放行、其余拦截」。
+- **严格分工**：同一进程内两个 MinHook 实例挂钩同一 API，卸载顺序非 LIFO 会写坏入口字节（实测宿主 `0xC0000005` 崩溃）。因此 `ShowWindow` / `SetWindowPos` / `SetForegroundWindow` 由 BroadcastCtrl 独占，UnlockInput 只挂与之无重叠的 3 个。
+- **inject32 --free 修复**：`BroadcastCtrl.Unload` 消息只对 `BroadcastCtrl.dll` 发送，卸载其它 DLL 不再误触广播接管的全量还原。
+- **极域靶场**：`TIMER_FULL` 周期重申中新增 `SetFocus` / `SetForegroundWindow` 调用，真实模拟极域的抢焦点行为。
+
+### 验证
+- `test_bc.py`：57 / 57 通过（含新靶场行为下的全部防回弹 / 菜单 / Esc / 卸载 / 黑屏用例）。
+- `test_focus_guard.py`：19 项全过——窗口化 + 最小化状态下靶场每 900ms 抢焦点均被拦（前台保持测试窗口、最小化不被拉起）；Esc 全屏化后焦点 API 放行；卸载 UnlockInput 后进程存活、BroadcastCtrl 防护完好；`[FocusGuard]` 日志有拦截记录。
+
+---
+
 ## 2026-12-31（晚）· 状态栏修复 / 右键菜单精简 / 工具包内置广播控制停用
 
 ### 修复

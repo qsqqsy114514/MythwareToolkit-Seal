@@ -1125,10 +1125,36 @@ static void BcLogBlackThrottled(const wchar_t* what, HWND h) {
         BcLog(L"[BlackGuard] %ls 黑屏窗口保持窗口化非置顶 hwnd=%p", what, h);
     }
 }
+static void BcLogThrottled(const wchar_t* what, HWND h) {
+    static DWORD s_last = 0;
+    DWORD now = GetTickCount();
+    if (now - s_last >= 2000) {
+        s_last = now;
+        BcLog(L"[Focus] %ls hwnd=%p", what, h);
+    }
+}
 static const LONG kBlackFrameBits = WS_CAPTION | WS_SYSMENU | WS_THICKFRAME | WS_MINIMIZEBOX | WS_MAXIMIZEBOX;
 
 static BOOL WINAPI HookSetWindowPos(HWND hWnd, HWND hWndInsertAfter,
                                     int X, int Y, int cx, int cy, UINT uFlags) {
+    // 0) 焦点保护：应用置位/显示「窗口化或最小化」的广播/黑屏窗口时，
+    //    未带 SWP_NOACTIVATE 会顺带激活窗口抢走焦点（SetWindowPos 对最小化
+    //    窗口给定尺寸还会把它拉起来）。这里统一补上 NOACTIVATE。
+    if (InterlockedCompareExchange(&g_internalOp, 0, 0) == 0 &&
+        InterlockedCompareExchange(&g_savedState, 0, 0) != 0 &&
+        InterlockedCompareExchange(&g_userFullscreen, 0, 0) == 0 &&
+        hWnd != NULL) {
+        bool quietManaged = false;
+        if (hWnd == GetTarget())
+            quietManaged = IsIconic(hWnd) ||
+                ((GetWindowLongW(hWnd, GWL_STYLE) & WS_CAPTION) == WS_CAPTION);
+        else if (IsBlackManaged(hWnd) && IsBlackWindowedNow(hWnd))
+            quietManaged = true;
+        if (quietManaged) {
+            uFlags |= SWP_NOACTIVATE;
+            BcLogThrottled(L"SetWindowPos(补NOACTIVATE)", hWnd);
+        }
+    }
     // 1) 黑屏窗口
     if (IsBlackManaged(hWnd) && IsBlackWindowedNow(hWnd)) {
         bool changed = false;
@@ -1194,8 +1220,14 @@ static BOOL WINAPI HookShowWindow(HWND hWnd, int nCmdShow) {
         hWnd != NULL && hWnd == GetTarget() &&
         InterlockedCompareExchange(&g_savedState, 0, 0) != 0 &&
         InterlockedCompareExchange(&g_userFullscreen, 0, 0) == 0) {
-        if (nCmdShow == SW_SHOWMAXIMIZED || nCmdShow == SW_MAXIMIZE)
-            nCmdShow = SW_SHOWNORMAL;
+        // 窗口化状态下，应用只能「显示但不激活」：SW_SHOW / SW_SHOWNORMAL /
+        // SW_RESTORE / SW_SHOWDEFAULT / SW_SHOWMAXIMIZED / SW_MAXIMIZE 都会
+        // 顺带把焦点抢走，统一改写；最小化状态则保持最小化不拉起。
+        bool activating = (nCmdShow == SW_SHOWNORMAL || nCmdShow == SW_SHOW ||
+                           nCmdShow == SW_RESTORE || nCmdShow == SW_SHOWDEFAULT ||
+                           nCmdShow == SW_SHOWMAXIMIZED || nCmdShow == SW_MAXIMIZE);
+        if (activating)
+            nCmdShow = IsIconic(hWnd) ? SW_SHOWMINNOACTIVE : SW_SHOWNOACTIVATE;
     }
     return pShowWindow(hWnd, nCmdShow);
 }
@@ -1227,9 +1259,21 @@ static LRESULT WINAPI HookSendMessageA(HWND hWnd, UINT Msg, WPARAM wParam, LPARA
     return 0;
 }
 static BOOL WINAPI HookSetForegroundWindow(HWND hWnd) {
-    (void)hWnd;
-    SetLastError(ERROR_ACCESS_DENIED);
-    return FALSE;
+    // 全屏接管态放行（用户主动全屏化后，极域把广播窗口带到前台属正常行为）；
+    // 其余一律拒绝，防止窗口化/最小化的广播窗口（或其它窗口）抢焦点。
+    bool allow = false;
+    if (hWnd != NULL && hWnd == GetTarget() &&
+        InterlockedCompareExchange(&g_savedState, 0, 0) != 0 &&
+        InterlockedCompareExchange(&g_userFullscreen, 0, 0) != 0)
+        allow = true;
+    if (hWnd != NULL && IsBlackManaged(hWnd) && !IsBlackWindowedNow(hWnd))
+        allow = true;
+    if (!allow) {
+        BcLogThrottled(L"SetForegroundWindow(拦截)", hWnd);
+        SetLastError(ERROR_ACCESS_DENIED);
+        return FALSE;
+    }
+    return pSetForegroundWindow(hWnd);
 }
 static BOOL WINAPI HookBringWindowToTop(HWND hWnd) {
     (void)hWnd;
