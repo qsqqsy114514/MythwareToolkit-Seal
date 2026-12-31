@@ -65,8 +65,9 @@ void CreateAllControls(HWND hwnd, HINSTANCE hi) {
     // ── DLL注入功能分组框（v1.3 原坐标 8,192 504x80，7 个 DLL 开关）──
     CreateInjectionPanel(hwnd, hi);
     // 海豹魔改版独有：占用 v1.3 网格第 2 行第 4 列空位（payload 只占 7 格，此格空闲）
-    CreateWindow(WC_BUTTON, UA("自动退出黑屏"), WS_CHILD | WS_VISIBLE | WS_TABSTOP | BS_AUTOCHECKBOX,
+    HWND hBlack = CreateWindow(WC_BUTTON, UA("黑屏窗口控制"), WS_CHILD | WS_VISIBLE | WS_TABSTOP | BS_AUTOCHECKBOX,
         388, 236, 120, 20, hwnd, HMENU(1021), hi, NULL);
+    SendMessage(hBlack, BM_SETCHECK, BST_CHECKED, 0);   // 默认开启（WM_CREATE 里发 1021 生效）
 
     // ── 状态栏 ──
     TxOut = CreateWindow(STATUSCLASSNAME, UA("等待操作"), WS_CHILD | WS_VISIBLE,

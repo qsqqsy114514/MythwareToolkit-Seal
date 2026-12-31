@@ -42,25 +42,19 @@ void SetStatusText(const char* text) {
 
 static std::string helpText = AS("极域工具包 V1.3.2 海豹魔改版（内置 DLL 注入增强）\n"
 "原版：小流汗黄豆 & Jsenn123 | 海豹魔改\n\
-额外功能：1. 快捷键Alt+C双击杀掉当前进程，Alt+W最小化顶层窗口，Alt+B唤起主窗口\n\
-2. 悬浮窗左键打开主面板，中键直接切换广播窗口化/全屏化，右键打开快捷菜单，可拖拽移动\n\
-3. 最小化时隐藏到任务栏托盘，左键双击打开主界面，右键单击调出菜单\n\
-4. 解禁工具可解禁Chrome和Edge的小游戏；若提示设置失败，可能是无权限或指定注册表键值不存在\n\
-5. 解键盘锁功能如果对Alt+Ctrl+Delete无效时，重新勾选即可\n\
-6. 启动时附加-s或/s命令行可以System权限启动\n\
+1. 快捷键：Alt+C双击杀掉当前进程，Alt+W最小化顶层窗口，Alt+B唤起主窗口\n\
+2. 悬浮窗：左键打开主面板，中键切换广播窗口化/全屏化，右键快捷菜单，可拖拽移动\n\
+3. 最小化隐藏到托盘：左键双击打开主界面，右键调出菜单\n\
+4. 解禁工具可解禁Chrome和Edge的小游戏；提示失败多为无权限或注册表键值不存在\n\
+5. 解键盘锁对Ctrl+Alt+Del无效时，重新勾选即可\n\
+6. 启动时附加 -s 或 /s 命令行可以System权限启动\n\
 7. MeltdownDFC为冰点还原密码破解工具，crdisk为其他保护系统删除工具（慎用！）\n\
-8. 广播窗口控制(BroadcastCtrl.dll v2)：广播窗口一出现就自动窗口化为普通窗口并去置顶，完全自主切换\n\
-   窗口样式（不模拟点击极域自带的 1004 按钮），内容子窗口随窗口尺寸等比缩放、居中留边；\n\
-   窗口带最小化/最大化/关闭按钮和右键控制菜单（全屏化 / 窗口化 / 销毁窗口）；\n\
-   按【Esc】或点主界面「广播窗口化/广播全屏化」切换：全屏置顶 <-> 窗口化非置顶\n\
-9. 自动退出黑屏：不再隐藏/关闭黑屏窗口，而是把它变成带标题栏按钮的普通窗口，\n\
-   直接设为非全屏、非置顶；内容子窗口同样等比适配；可拖动/缩放/最小化，按【Esc】切换：窗口化 <-> 全屏置顶\n\
-10. “DLL注入功能”面板默认开启7个32位注入模块（仅注入极域学生端进程），极域重启后自动补注入；\n\
-   主界面「广播窗口化/广播全屏化」开关完全交给 BroadcastCtrl.dll（注册消息 BroadcastCtrl.Toggle），\n\
-   工具包自身不再改广播窗口样式、也不再模拟点击极域 1004 按钮（原版内置控制已停用）；\n\
-   DLL 未注入时点该按钮只会提示先在注入面板勾选「广播窗口控制」\n\
-11. Z序置顶：Win8及以上启动时自动借SYSTEM令牌给自身令牌副本开启UIAccess（免清单、免签名），\n\
-   窗口进入最高层ZBID_UIACCESS，能压过极域全屏广播/黑屏；Win7及以下无Z序分层，普通置顶即为最顶层");
+8. “DLL注入功能”面板默认开启注入模块（仅注入极域学生端进程），可自由勾选增删，\n\
+   极域重启后自动按当前勾选补注入；广播窗口化/黑屏窗口化均由注入DLL接管，\n\
+   窗口化后可拖动/缩放/最小化，按【Esc】在全屏置顶与窗口化之间切换；\n\
+   DLL 未注入时点「广播窗口化」自动改用原版 1004 按钮兜底（仅手动触发，不自动发消息）\n\
+9. Win8及以上启动时自动借SYSTEM令牌开启UIAccess置顶（免清单免签名），\n\
+   可压过极域全屏广播/黑屏；Win7及以下为普通置顶");
 
 // ── 解除网络限制：后台执行 + 完成回报 ────────────────────────
 // 融合版原来在按钮里 runas 重新拉起自身 -net，然后只写一句“正在解除网络限制...”
@@ -93,6 +87,16 @@ static bool SetupTrayIcon(HWND m_hWnd, HINSTANCE hInstance) {
     icon.hIcon = LoadIcon(hInstance, "MAINICON");
     strcpy(icon.szTip, UA("明天会更好"));  //托盘图标显示文字
     return 0 != Shell_NotifyIcon(NIM_ADD, &icon);
+}
+
+// ── 退出确认：所有退出路径（托盘“关闭程序”、悬浮窗右键“退出”）统一走这里 ──
+// 旧版点一下就直接退了，误触代价高（退出会卸载全部注入 DLL、黑屏窗口化失效）。
+bool ConfirmExit(void) {
+    int id = MessageBox(hwnd, UA("确定要退出极域工具包吗？\n\n退出时会自动卸载注入极域的全部 DLL。"),
+                        UA("退出确认"), MB_OKCANCEL | MB_ICONQUESTION | MB_DEFBUTTON2 |
+                        MB_SETFOREGROUND | MB_TOPMOST);
+    LOG_INFO("ConfirmExit -> %s", id == IDOK ? "yes" : "no");
+    return id == IDOK;
 }
 
 static void RunEmbeddedExe(int resId, LPCSTR exeName) {
@@ -276,6 +280,8 @@ LRESULT CALLBACK WndProc(HWND hwnd, UINT Message, WPARAM wParam, LPARAM lParam) 
             // “解除输入锁定”默认开启 → 自动勾上并触发 解键盘锁 + 解除鼠标限制
             // （只靠注入 DLL 拦不住极域已经生效的输入钩子，必须走 TDKeybd 控制码 + 本地钩子）
             InjectionStartupLinkage(hwnd);
+            // “黑屏窗口控制”复选框默认勾选 → 同样走一遍 1021 命令让黑屏窗口化立即生效
+            SendMessage(hwnd, WM_COMMAND, 1021, 0);
 
             HWND hToolTip = CreateWindowEx(WS_EX_TOPMOST, TOOLTIPS_CLASS, NULL, WS_POPUP | TTS_NOPREFIX | TTS_ALWAYSTIP,
                 CW_USEDEFAULT, CW_USEDEFAULT, CW_USEDEFAULT, CW_USEDEFAULT, hwnd, NULL, hi, NULL);
@@ -412,8 +418,8 @@ LRESULT CALLBACK WndProc(HWND hwnd, UINT Message, WPARAM wParam, LPARAM lParam) 
                     HWND chk = GetDlgItem(hwnd, 1021);
                     bool on = chk && SendMessage(chk, BM_GETCHECK, 0, 0) == BST_CHECKED;
                     BlackScreenSetAutoEnabled(on);
-                    if (TxOut) SetStatusText(on ? UA("自动退出黑屏：已开启（黑屏窗口化，Esc 切换全屏/窗口）")
-                                                       : UA("自动退出黑屏：已关闭"));
+                    if (TxOut) SetStatusText(on ? UA("黑屏窗口控制：已开启（黑屏窗口化，Esc 切换全屏/窗口）")
+                                                       : UA("黑屏窗口控制：已关闭"));
                     break;
                 }
                 case 1022: ToggleFloatingWindow(); break;
@@ -515,7 +521,7 @@ LRESULT CALLBACK WndProc(HWND hwnd, UINT Message, WPARAM wParam, LPARAM lParam) 
 
         case WM_USER + 3:
             if (lParam == WM_LBUTTONDBLCLK) { LOG_INFO("Tray: show panel"); ShowWindow(hwnd, SW_SHOWNORMAL); SetForegroundWindow(hwnd); ForceTopmost(hwnd); }
-            else if (lParam == WM_RBUTTONUP) { GetCursorPos(&pt); SetForegroundWindow(hwnd); HMENU hPopup = CreatePopupMenu(); AppendMenu(hPopup, MF_STRING, 1, UA("关闭程序")); AppendMenu(hPopup, MF_STRING, 2, UA("打开窗口")); int i = TrackPopupMenuProtected(hPopup, TPM_RETURNCMD, pt.x, pt.y, hwnd); if (i == 1) { DestroyFloatingWindow(); PostQuitMessage(0); } else if (i == 2) { LOG_INFO("Tray menu: show panel"); ShowWindow(hwnd, SW_SHOWNORMAL); SetForegroundWindow(hwnd); ForceTopmost(hwnd); } }
+            else if (lParam == WM_RBUTTONUP) { GetCursorPos(&pt); SetForegroundWindow(hwnd); HMENU hPopup = CreatePopupMenu(); AppendMenu(hPopup, MF_STRING, 2, UA("打开窗口")); AppendMenu(hPopup, MF_STRING, 1, UA("关闭程序")); int i = TrackPopupMenuProtected(hPopup, TPM_RETURNCMD, pt.x, pt.y, hwnd); if (i == 1) { if (ConfirmExit()) { DestroyFloatingWindow(); PostQuitMessage(0); } } else if (i == 2) { LOG_INFO("Tray menu: show panel"); ShowWindow(hwnd, SW_SHOWNORMAL); SetForegroundWindow(hwnd); ForceTopmost(hwnd); } }
             return FALSE;
 
         case WM_NOTIFY:

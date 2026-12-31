@@ -39,6 +39,51 @@ static const DWORD FUSE_WINDOW_MS  = 5000;   // 5 秒内
 static const int   FUSE_MAX_DENIES = 3;      // 累计 3 次自动拒绝 → 熔断
 static const DWORD FUSE_HOLD_MS    = 30000;  // 熔断持续 30 秒后自动恢复
 
+// ── 置顶 MessageBox（CBT Hook + 窗口子类化，思路来自 MessageBox置顶 演示）──
+// 原生 MessageBox 的 MB_TOPMOST 只在部分场景可靠；这里在弹窗线程装线程级
+// WH_CBT 钩子，HCBT_ACTIVATE 拿到 #32770 对话框后子类化，等原过程处理完
+// WM_ACTIVATE 再 SetWindowPos(HWND_TOPMOST)，WM_NCDESTROY 时恢复原过程。
+// 注意：不能在 HCBT_ACTIVATE 里直接 SetWindowPos——对话框初始化期间会被
+// 多次激活/重排，过早设置会被覆盖或触发递归激活。
+static WNDPROC g_msgboxOldProc = NULL;
+static BOOL    g_msgboxApplied = FALSE;
+
+static LRESULT CALLBACK MsgboxSubProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
+    WNDPROC old = g_msgboxOldProc;
+    LRESULT ret = CallWindowProcW(old, hwnd, msg, wParam, lParam);
+    if (msg == WM_ACTIVATE && LOWORD(wParam) != WA_INACTIVE && !g_msgboxApplied) {
+        g_msgboxApplied = TRUE;
+        SetWindowPos(hwnd, HWND_TOPMOST, 0, 0, 0, 0,
+                     SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
+    }
+    if (msg == WM_NCDESTROY) {
+        SetWindowLongPtrW(hwnd, GWLP_WNDPROC, (LONG_PTR)old);
+        g_msgboxOldProc = NULL; g_msgboxApplied = FALSE;
+    }
+    return ret;
+}
+
+static LRESULT CALLBACK MsgboxCbtProc(int nCode, WPARAM wParam, LPARAM lParam) {
+    if (nCode == HCBT_ACTIVATE && !g_msgboxOldProc) {
+        HWND hwnd = (HWND)wParam;
+        g_msgboxApplied = FALSE;
+        g_msgboxOldProc = (WNDPROC)SetWindowLongPtrW(hwnd, GWLP_WNDPROC,
+                                                     (LONG_PTR)MsgboxSubProc);
+    }
+    return CallNextHookEx(NULL, nCode, wParam, lParam);
+}
+
+// 参数与返回值同 MessageBoxW；钩子装不上时退化为普通 MessageBoxW。
+// 钩子/子类化状态均为线程级：审批弹窗本就同步阻塞在钩子调用线程内，无并发。
+static int TopMostMessageBoxW(HWND hWnd, LPCWSTR lpText, LPCWSTR lpCaption, UINT uType) {
+    HHOOK hHook = SetWindowsHookExW(WH_CBT, MsgboxCbtProc, NULL, GetCurrentThreadId());
+    if (!hHook) return MessageBoxW(hWnd, lpText, lpCaption, uType);
+    int ret = MessageBoxW(hWnd, lpText, lpCaption, uType);
+    UnhookWindowsHookEx(hHook);
+    g_msgboxOldProc = NULL; g_msgboxApplied = FALSE;
+    return ret;
+}
+
 static void ToWide(const char* s, wchar_t* out, int cap) {
     if (!s || !*s) { out[0] = L'\0'; return; }
     int n = MultiByteToWideChar(CP_ACP, 0, s, -1, out, cap - 1);
@@ -125,9 +170,9 @@ static BOOL ReportAndDecide(const char* api, const wchar_t* exe, const wchar_t* 
         cmd && cmd[0] ? cmd : L"(none)",
         dir && dir[0] ? dir : L"(none)",
         GetCurrentProcessId(), GetCurrentThreadId());
-    int ans = MessageBoxW(NULL, text, L"进程创建审批 / ProcAlert",
-                          MB_TOPMOST | MB_SETFOREGROUND | MB_ICONWARNING |
-                          MB_YESNO | MB_DEFBUTTON2);
+    int ans = TopMostMessageBoxW(NULL, text, L"进程创建审批 / ProcAlert",
+                                 MB_SETFOREGROUND | MB_ICONWARNING |
+                                 MB_YESNO | MB_DEFBUTTON2);
     InterlockedExchange(&g_popupActive, 0);
 
     BOOL allow = (ans == IDYES);

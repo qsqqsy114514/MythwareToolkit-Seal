@@ -12,6 +12,7 @@ static POINT    g_dragBase;
 static RECT     g_dragStartRect;
 static bool     g_dragging  = false;
 static bool     g_hovered   = false;
+static bool     g_suppressNextUp = false;  // 双击的第二次抬起：吞掉，双击=只切换一次
 static UINT_PTR g_menuTimerId = 0;
 static HWND     g_menuFgAtOpen = NULL;   // 菜单弹出时的前台窗口
 static bool     g_menuDismissed = false;
@@ -155,8 +156,13 @@ LRESULT CALLBACK FloatingWndProc(HWND hWnd, UINT msg, WPARAM wParam, LPARAM lPar
         }
         case WM_TIMER:
             ApplyAntiCapture(hWnd);
-            SetWindowPos(hWnd, HWND_TOPMOST, 0, 0, 0, 0,
-                         SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
+            // 注意：对已置顶窗口再调 HWND_TOPMOST 是空操作（不会在同层内上浮）。
+            // 旧实现因此被主面板（每 100ms 抢 TOPMOST 最前）和极域全屏层压住后
+            // 永远翻不回来 —— 悬浮窗被盖住，点击就点到别的窗口上，表现为
+            // “要点两下甚至多下才灵”。必须像 ForceTopmost 一样 NOTOPMOST→TOPMOST
+            // 往返才能真正回到置顶带最前。
+            if (!g_dragging && GetCapture() != hWnd && !IsPopupMenuOpen())
+                ForceTopmost(hWnd);
             TrackExternalForeground();
             break;
         case WM_PAINT: {
@@ -184,7 +190,9 @@ LRESULT CALLBACK FloatingWndProc(HWND hWnd, UINT msg, WPARAM wParam, LPARAM lPar
                 POINT ptNow; GetCursorPos(&ptNow);
                 int dx = ptNow.x - g_dragBase.x;
                 int dy = ptNow.y - g_dragBase.y;
-                if (abs(dx) > 3 || abs(dy) > 3) g_dragging = true;
+                // 用系统拖拽阈值（默认 4px），比写死 3px 更不容易把手抖误判成拖拽
+                int thX = GetSystemMetrics(SM_CXDRAG), thY = GetSystemMetrics(SM_CYDRAG);
+                if (abs(dx) > thX || abs(dy) > thY) g_dragging = true;
                 if (g_dragging) {
                     SetWindowPos(hWnd, HWND_TOPMOST,
                                  g_dragStartRect.left + dx, g_dragStartRect.top + dy,
@@ -206,19 +214,21 @@ LRESULT CALLBACK FloatingWndProc(HWND hWnd, UINT msg, WPARAM wParam, LPARAM lPar
             break;
         case WM_LBUTTONDOWN:
             g_dragging = false;
+            g_suppressNextUp = false;
             GetCursorPos(&g_dragBase);
             GetWindowRect(hWnd, &g_dragStartRect);
             SetCapture(hWnd);
             break;
+        // 类样式带 CS_DBLCLKS 时双击的第二次按下会以 DBLCLK 形式到达：
+        // 标记吞掉随后那次 LBUTTONUP，双击=净切换一次（旧的全局 300ms 去抖
+        // 会把用户正常的快速连点整颗吞掉，表现为“点了没反应”）。
+        case WM_LBUTTONDBLCLK:
+            g_suppressNextUp = true;
+            break;
         case WM_LBUTTONUP: {
             ReleaseCapture();
+            if (g_suppressNextUp) { g_suppressNextUp = false; break; }
             if (!g_dragging) {
-                // 双击会连发两次 LBUTTONUP，先显示再隐藏，看起来就是“面板闪一下就没了”。
-                // 300ms 内只认第一次切换。
-                static DWORD s_lastToggle = 0;
-                DWORD now = GetTickCount();
-                if (now - s_lastToggle < 300) break;
-                s_lastToggle = now;
                 if (hwnd && IsWindow(hwnd)) {
                     if (IsWindowVisible(hwnd)) {
                         LOG_INFO("Floating click: hide panel");
@@ -274,7 +284,7 @@ LRESULT CALLBACK FloatingWndProc(HWND hWnd, UINT msg, WPARAM wParam, LPARAM lPar
                 case 2: if (hwnd) { ControlMythware(FALSE); UpdateMythwareStatus(); } break;
                 case 3: KillStudentAssistant(); break;
                 case 4: UnlockSystemPrograms(hwnd); break;
-                case 5: DestroyWindow(hWnd); break;
+                case 5: if (ConfirmExit()) DestroyWindow(hWnd); break;
             }
             break;
         }
@@ -292,6 +302,7 @@ HWND CreateFloatingWindow(HINSTANCE hInstance) {
     LOG_INFO("CreateFloatingWindow starting");
     WNDCLASSEX wc = {};
     wc.cbSize = sizeof(WNDCLASSEX);
+    wc.style = CS_DBLCLKS;   // 需要识别双击：双击=净切换一次，不再吞掉正常连点
     wc.lpfnWndProc = FloatingWndProc;
     wc.hInstance = hInstance;
     wc.hCursor = LoadCursor(NULL, IDC_ARROW);

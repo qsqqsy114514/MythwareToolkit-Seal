@@ -8,9 +8,11 @@
 
 相对原版 v1.3.2 的增强：
 1. DLL 注入功能面板
-   - 默认开启 7 个 32 位注入模块（仅注入极域学生端 StudentMain.exe）：
-     ProcAlert / BlockCreateProc / UnlockInput / InputGuard / BlockKill / BroadcastCtrl / HideCapture
-   - 极域重启后自动补注入；勾选/取消即注入/卸载（远程线程 LoadLibrary/FreeLibrary）
+   - 默认开启注入模块（仅注入极域学生端 StudentMain.exe）：
+     ProcAlert / UnlockInput / InputGuard / BlockKill / BroadcastCtrl / HideCapture
+     （BlockCreateProc「禁止创建进程」默认关闭，按需勾选）
+   - 极域重启后自动按当前勾选补注入；勾选/取消即注入/卸载（远程线程 LoadLibrary/FreeLibrary）
+   - 极域未运行时也可正常勾选/取消，开关状态会被记录，极域启动后自动生效
 
 2. 广播窗口控制（BroadcastCtrl.dll v2）
    - 彻底不依赖极域自带的 1004「全屏/还原」按钮：窗口化/全屏化/内容缩放全部由 DLL 自主完成；
@@ -27,7 +29,7 @@
    - 黑屏窗口（标题含“黑屏/BlackScreen”或带 SealBlackWindowed 属性）不再被误判为广播窗口。
    - 日志：%TEMP%\broadcast_ctrl_log.txt（前缀 [Adopt] [Windowed] [Fullscreen] [Layout] [Guard] [Menu] [Esc] [BlackGuard] [Unload]）。
 
-3. 自动退出黑屏
+3. 黑屏窗口控制（原名“自动退出黑屏”，默认开启）
    - 不再隐藏/关闭黑屏窗口（避免露馅），而是改造成带标题栏按钮的普通窗口：
      WS_OVERLAPPEDWINDOW + 非全屏 + 非置顶，可拖动/缩放/最小化；
    - 标题栏 Esc 快速切换：窗口化非置顶 <-> 全屏置顶（低级键盘钩子全局处理）；

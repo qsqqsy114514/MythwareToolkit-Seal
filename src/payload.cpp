@@ -17,7 +17,7 @@
 // AntiMonitor 已重命名为 InputGuard（禁止输入注入，剥离取屏拦截）。
 static const PAYLOAD_ITEM g_items[PAYLOAD_COUNT] = {
     {PAYLOAD_RES_BASE + 0, "创建进程报警",   "ProcAlert.dll",       "ProcAlert.dll",       TRUE},  // 修复版+熔断，默认开
-    {PAYLOAD_RES_BASE + 1, "禁止创建进程",   "BlockCreateProc.dll", "BlockCreateProc.dll", TRUE},  // 默认开
+    {PAYLOAD_RES_BASE + 1, "禁止创建进程",   "BlockCreateProc.dll", "BlockCreateProc.dll", FALSE}, // 默认关（按需开启）
     {PAYLOAD_RES_BASE + 2, "解除输入锁定",   "UnlockInput.dll",     "UnlockInput.dll",     TRUE},  // V2+钩子战，默认开
     {PAYLOAD_RES_BASE + 3, "禁止输入注入",   "InputGuard.dll",      "InputGuard.dll",      TRUE},  // 原AntiMonitor，默认开
     {PAYLOAD_RES_BASE + 4, "禁止结束进程",   "BlockKill.dll",       "BlockKill.dll",       TRUE},  // 默认开
@@ -26,7 +26,7 @@ static const PAYLOAD_ITEM g_items[PAYLOAD_COUNT] = {
 };
 
 static DWORD  g_dwLastRetry  = 0;
-static BOOL   g_enabled[PAYLOAD_COUNT] = {TRUE, TRUE, TRUE, TRUE, TRUE, TRUE, TRUE};
+static BOOL   g_enabled[PAYLOAD_COUNT] = {TRUE, FALSE, TRUE, TRUE, TRUE, TRUE, TRUE};
 
 const PAYLOAD_ITEM* PayloadItems(void) { return g_items; }
 BOOL PayloadGetEnabled(int i) { return (i >= 0 && i < PAYLOAD_COUNT) ? g_enabled[i] : FALSE; }
@@ -210,12 +210,25 @@ static bool UnloadDllNow(DWORD dwPID, LPCSTR szModule) {
 }
 
 // ── UI 联动接口 ─────────────────────────────────────────────
+// 开关状态 = 用户意图，永远先落地并返回 TRUE（复选框与状态保持一致）：
+//   - 极域未运行：只记录意图，启动后由定时刷新按 g_enabled 自动补注入/不注入；
+//   - 极域在运行：立即执行注入/卸载，失败也不回滚开关（开启失败由定时刷新
+//     自动重试；关闭失败时 DLL 仍驻留但意图已记录，可在状态栏看到提示）。
+// 旧版在极域未运行或操作失败时回滚开关，导致复选框"点不动"，已修复。
 BOOL PayloadToggle(int index, HWND hOwner) {
     if (index < 0 || index >= PAYLOAD_COUNT) return FALSE;
     const PAYLOAD_ITEM& item = g_items[index];
-    DWORD dwPID = GetProcessIDFromName(MythwareFilename ? MythwareFilename : "StudentMain.exe");
-    if (!dwPID) return FALSE;  // 极域未运行：保留开关状态，等待自动注入
     g_enabled[index] = !g_enabled[index];
+    (void)hOwner;
+
+    DWORD dwPID = GetProcessIDFromName(MythwareFilename ? MythwareFilename : "StudentMain.exe");
+    if (!dwPID) {
+        SetStatusText(UA("极域未运行：开关已记录，极域启动后自动生效"));
+        LOG_INFO("PayloadToggle: %s -> %s (mythware not running, intent saved)",
+                 item.name, g_enabled[index] ? "on" : "off");
+        return TRUE;
+    }
+
     bool ok;
     if (g_enabled[index]) {
         char path[MAX_PATH] = {};
@@ -223,9 +236,19 @@ BOOL PayloadToggle(int index, HWND hOwner) {
     } else {
         ok = UnloadDllNow(dwPID, item.module);
     }
-    if (!ok) g_enabled[index] = !g_enabled[index];  // 失败回滚开关
-    (void)hOwner;
-    return ok ? TRUE : FALSE;
+    if (!ok) {
+        char buf[128];
+        if (g_enabled[index])
+            _snprintf(buf, sizeof(buf) - 1, UA("%s：注入失败，开关已记录，稍后自动重试"), item.name);
+        else
+            _snprintf(buf, sizeof(buf) - 1, UA("%s：卸载失败，可再次点击重试"), item.name);
+        buf[sizeof(buf) - 1] = 0;
+        SetStatusText(buf);
+        LOG_WARN("PayloadToggle: %s %s failed, intent kept (%s)",
+                 item.name, g_enabled[index] ? "inject" : "unload",
+                 g_enabled[index] ? "on" : "off");
+    }
+    return TRUE;
 }
 
 void PayloadRefresh(DWORD dwPID) {

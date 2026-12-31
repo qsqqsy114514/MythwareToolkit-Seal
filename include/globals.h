@@ -139,6 +139,7 @@ std::string GetRunLevelString();
 void        UpdateMythwareStatus();
 void        ToggleBroadcastWindow();
 void        SetStatusText(const char* text);   // 更新底部状态栏左格（SB_SETTEXT；SetWindowText 对状态栏不生效）
+bool        ConfirmExit(void);                 // 退出确认弹窗（托盘/悬浮窗退出路径共用）
 void        ControlMythware(BOOL kill);
 
 // 黑屏窗口化（自动退出黑屏 / 悬浮窗“退出黑屏”）

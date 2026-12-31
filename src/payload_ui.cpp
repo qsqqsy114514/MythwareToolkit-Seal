@@ -52,14 +52,11 @@ BOOL HandleInjectionCommand(WORD id, HWND hwnd) {
     if (id < PAYLOAD_CTRL_BASE || id >= PAYLOAD_CTRL_BASE + PAYLOAD_COUNT)
         return FALSE;
     int idx = id - PAYLOAD_CTRL_BASE;
-    BOOL ok = PayloadToggle(idx, hwnd);
-    if (!ok) {
-        // 失败时把复选框恢复为实际开关状态
-        HWND h = GetDlgItem(hwnd, id);
-        if (h) SendMessage(h, BM_SETCHECK,
-            PayloadGetEnabled(idx) ? BST_CHECKED : BST_UNCHECKED, 0);
-        return TRUE;
-    }
+    PayloadToggle(idx, hwnd);
+    // 复选框始终与开关意图（g_enabled）保持一致，任何情况下都可正常勾/取消
+    HWND h = GetDlgItem(hwnd, id);
+    if (h) SendMessage(h, BM_SETCHECK,
+        PayloadGetEnabled(idx) ? BST_CHECKED : BST_UNCHECKED, 0);
     if (idx == 2) LinkUnlockInput(hwnd, PayloadGetEnabled(idx) ? TRUE : FALSE);
     return TRUE;
 }

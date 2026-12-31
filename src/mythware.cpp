@@ -238,12 +238,13 @@ static void BcLayoutApply(HWND top, const BC_LAYOUT* L) {
 }
 
 // ─────────────────────────────────────────────────────────────
-// 广播窗口 窗口化/全屏化：完全交给已注入的 BroadcastCtrl.dll
-//   - 向广播窗口发注册消息 BroadcastCtrl.Toggle，由 DLL 在窗口所属 UI 线程内自主切换
-//     （窗口化/全屏化 + 内容子窗口等比缩放 + 防回弹）；
-//   - 原版工具包自带的“广播窗口化”开关是给广播窗口发 WM_COMMAND 1004 模拟点击极域
-//     自带的 1004 按钮，会和 DLL 的接管互相打架，已彻底停用（同时删掉工具包内置兜底）：
-//     工具包不再改广播窗口的样式/位置/子窗口，也不再碰 1004；DLL 未接管时只提示先注入。
+// 广播窗口 窗口化/全屏化：
+//   1) 首选：向广播窗口发送注册消息 BroadcastCtrl.Toggle，由已注入的
+//      BroadcastCtrl.dll 在窗口所属 UI 线程内自主切换（改样式 + 等比缩放内容子窗口 + 防回弹）；
+//   2) 兜底（仅手动触发）：DLL 未注入/未接管时，恢复原版内置逻辑——
+//      向广播窗口 PostMessage WM_COMMAND 1004，模拟点击极域自带的“全屏/还原”按钮。
+//      注意：1004 兜底只在本按钮被点击时执行，不做任何“检测到广播窗口就自动发消息”
+//      的自动启用（避免与 DLL 接管互相打架）。
 // ─────────────────────────────────────────────────────────────
 void ToggleBroadcastWindow() {
     if (!hBdCst || !IsWindow(hBdCst)) UpdateMythwareStatus();
@@ -262,10 +263,13 @@ void ToggleBroadcastWindow() {
         return;
     }
 
-    // DLL 未注入 / 尚未接管：不再用工具包自带逻辑改窗口（避免与 DLL 冲突），只提示
-    LOG_WARN("ToggleBroadcastWindow: BroadcastCtrl.dll not handling (result=%llu)",
+    // DLL 未注入 / 尚未接管：回退原版 1004 按钮（手动兜底，不自动触发）
+    LOG_WARN("ToggleBroadcastWindow: BroadcastCtrl.dll not handling (result=%llu) -> fallback WM_COMMAND 1004",
              (unsigned long long)result);
-    SetStatusText(UA("请先在注入面板勾选「广播窗口控制」"));
+    LONG lStyle = GetWindowLong(hBdCst, GWL_STYLE);
+    BOOL bWindowing = lStyle & (WS_CAPTION | WS_SIZEBOX);
+    PostMessage(hBdCst, WM_COMMAND, MAKEWPARAM(1004, BM_CLICK), 0);
+    SetStatusText(bWindowing ? UA("全屏化完成（1004 兜底）") : UA("窗口化完成（1004 兜底）"));
 }
 
 void ControlMythware(BOOL kill) {
