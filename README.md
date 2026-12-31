@@ -18,13 +18,9 @@
 
 ## 界面展示
 
-<img src="https://github.com/Jsenn123/Picture_bed/blob/main/img/20260629174135729.png" width="380" align="left">
-<img src="https://github.com/Jsenn123/Picture_bed/blob/main/img/20260628151116866.png" width="180" align="left">
-<img src="https://github.com/Jsenn123/Picture_bed/blob/main/img/20260629174135730.png" width="180" align="left">
+![主界面](docs/mainwindow.png)
 
-<br clear="left">
-
-*主界面（左） · 任务栏托盘（中） · 悬浮窗右键菜单（右）*
+*主界面（V1.3.2 海豹魔改版，528×330 原生窗口）*
 
 ---
 
@@ -303,12 +299,12 @@ public class Program
 
 ## 与上游主仓库的关系
 
-- 本仓库是 [BengbuGuards/MythwareToolkit](https://github.com/BengbuGuards/MythwareToolkit)（v1.3.2）的海豹魔改分支：保留上游的界面素材、原版署名与 Q 群，在此基础上加入 7 个 32 位注入 DLL、BroadcastCtrl.dll v2、自动退出黑屏（黑屏窗口化）与运行时 UIAccess 置顶等改动。
+- 本仓库是 [BengbuGuards/MythwareToolkit](https://github.com/BengbuGuards/MythwareToolkit)（v1.3.2）的海豹魔改分支：保留原版署名与 Q 群，在此基础上加入 7 个 32 位注入 DLL、BroadcastCtrl.dll v2、自动退出黑屏（黑屏窗口化）与运行时 UIAccess 置顶等改动。
 - 本地 git 已配置 `upstream` 指向主仓库，后续可用 `git fetch upstream` 查看 / 合并上游更新；`origin` 指向本仓库。
 
 ## 致谢与署名
 
-- **上游主仓库**：[BengbuGuards/MythwareToolkit](https://github.com/BengbuGuards/MythwareToolkit)（v1.3.2）—— 小流汗黄豆 & Jsenn123（界面展示配图来自原仓库）
+- **上游主仓库**：[BengbuGuards/MythwareToolkit](https://github.com/BengbuGuards/MythwareToolkit)（v1.3.2）—— 小流汗黄豆 & Jsenn123
 - **海豹魔改版**：DLL 注入增强、BroadcastCtrl.dll v2、自动退出黑屏、运行时 UIAccess 置顶、字面量编码适配等
 - **MinHook**：Tsuda Kageyu，BSD 2-Clause，见 `dll/minhook/LICENSE.txt`
 - 交流反馈 Q 群：828869154
