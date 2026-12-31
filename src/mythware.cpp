@@ -245,6 +245,8 @@ static void BcLayoutApply(HWND top, const BC_LAYOUT* L) {
 //      向广播窗口 PostMessage WM_COMMAND 1004，模拟点击极域自带的“全屏/还原”按钮。
 //      注意：1004 兜底只在本按钮被点击时执行，不做任何“检测到广播窗口就自动发消息”
 //      的自动启用（避免与 DLL 接管互相打架）。
+//   联动：两条路线共享同一个“真实窗口状态”——DLL 的 Toggle 按屏幕矩形判定当前态再翻转，
+//   且 DLL 内部拦截 1004 原生切换后立即同步状态并补做内容等比适配，谁先动了窗口都不会错位。
 // ─────────────────────────────────────────────────────────────
 void ToggleBroadcastWindow() {
     if (!hBdCst || !IsWindow(hBdCst)) UpdateMythwareStatus();
@@ -492,7 +494,10 @@ static BOOL CALLBACK EnumBlackCandidatesProc(HWND h, LPARAM lParam) {
     if (r.right - r.left < sw - 8 || r.bottom - r.top < sh - 8) return TRUE;
     wchar_t title[64] = { 0 };
     GetWindowTextW(h, title, 63);
-    if (wcscmp(title, L"屏幕广播") == 0) return TRUE;    // 广播窗口归 BroadcastCtrl
+    // 广播窗口（含 1004 原生窗口化后的“窗口化屏幕”变体）归 BroadcastCtrl / 1004 路线管，
+    // 绝不交给黑屏窗口化逻辑——否则广播/黑屏互相抢窗口（DLL 关闭时的冲突根因）
+    if (wcsstr(title, L"屏幕广播") != NULL) return TRUE;
+    if (wcsstr(title, L"窗口化屏幕") != NULL) return TRUE;
     ctx->found[ctx->count++] = h;
     return TRUE;
 }

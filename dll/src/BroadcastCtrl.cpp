@@ -48,6 +48,8 @@
 #define WM_BC_WINDOWIZE       (WM_APP + 0x312)
 #define WM_BC_TOGGLE_ESC      (WM_APP + 0x313)
 #define WM_BC_UNLOAD          (WM_APP + 0x314)
+#define WM_BC_SYNC            (WM_APP + 0x315)   // 状态同步：按窗口真实样式/矩形重算内部状态
+#define BC_SYNC_TIMER_ID      0x5140             // 1004 原生切换的延迟补同步定时器
 
 struct LAYOUT_ENTRY {
     HWND  hwnd;
@@ -106,6 +108,7 @@ static volatile LONG g_internalOp = 0;      // >0 表示本 DLL 自己的窗口�
 static volatile LONG g_layoutBusy = 0;
 static volatile LONG g_logReady = 0;
 static volatile LONG g_postedWindowize = 0;
+static volatile LONG g_nativeToggleTick = 0;  // 最近一次 1004 原生切换的 tick，宽限期内防回弹让路
 
 static PVOID g_pvTarget = NULL;
 static DWORD g_pid = 0;
@@ -666,14 +669,50 @@ static void ApplyFullscreen(HWND h) {
     BcLog(L"[Fullscreen] 已全屏置顶 hwnd=%p size=%dx%d", h, sw, sh);
 }
 
+// 真实状态判定：以屏幕矩形为准（免疫样式边缘情况），1004 原生切换 / 任何外部改动都能被识别
+static bool IsEffectivelyFullscreen(HWND h) {
+    if (!h || !IsWindow(h) || IsIconic(h)) return false;
+    RECT r;
+    if (!GetWindowRect(h, &r)) return true;
+    int sw = GetSystemMetrics(SM_CXSCREEN);
+    int sh = GetSystemMetrics(SM_CYSCREEN);
+    return r.left <= 2 && r.top <= 2 &&
+           r.right - r.left >= sw - 2 && r.bottom - r.top >= sh - 2;
+}
+
 static LRESULT DoToggle(HWND h) {
     if (!h || !IsWindow(h)) return 0;
-    if (InterlockedCompareExchange(&g_userFullscreen, 0, 0) != 0) {
+    // 按“真实状态”翻转而不是按内部标志：1004 原生切换 / 极域自己改过窗口后，
+    // 这里的方向依然正确，两条路线（DLL 注入 / 1004 兜底）天然联动
+    if (IsEffectivelyFullscreen(h)) {
         ApplyWindowed(h, false);
         return 1;   // 1 = 现在是窗口化
     }
     ApplyFullscreen(h);
     return 2;       // 2 = 现在是全屏
+}
+
+// 状态同步：以窗口真实样式/矩形为准重算内部状态标志，并对窗口化态补做内容等比适配
+//（1004 原生窗口化不改内容子窗口布局，直接缩放会显示不全——这里补上）
+static void SyncActualState(HWND h) {
+    if (!h || !IsWindow(h)) return;
+    if (InterlockedCompareExchange(&g_savedState, 0, 0) == 0 ||
+        InterlockedCompareExchange(&g_detaching, 0, 0) != 0 ||
+        InterlockedCompareExchange(&g_internalOp, 0, 0) != 0)
+        return;
+    bool win = !IsEffectivelyFullscreen(h);
+    LONG was = InterlockedCompareExchange(&g_userFullscreen, 0, 0);
+    LONG now = win ? 0 : 1;
+    if (was != now)
+        BcLog(L"[Sync] 跟随外部切换 -> %s", win ? L"窗口化" : L"全屏");
+    InterlockedExchange(&g_userFullscreen, now);
+    InterlockedExchange(&g_topState, now);
+    if (win) {
+        RememberWindowedRect(h);     // g_userFullscreen 已先置 0，能正常记录
+        EnforceLayout(h, false);     // 内容子窗口随当前客户区等比适配（修 1004 显示不全）
+    } else {
+        EnforceLayout(h, true);
+    }
 }
 
 static bool IsWindowedNow(HWND h) {
@@ -803,6 +842,9 @@ static LRESULT CALLBACK TargetWndProc(HWND hWnd, UINT uMsg, WPARAM wParam, LPARA
         }
         if (uMsg == WM_BC_WINDOWIZE) {
             InterlockedExchange(&g_postedWindowize, 0);
+            // 1004 原生切换宽限期：极域刚被用户/原生路线动过时让路，不抢回去
+            DWORD nt = (DWORD)InterlockedCompareExchange(&g_nativeToggleTick, 0, 0);
+            if (nt && GetTickCount() - nt < 2000) return 0;
             if (InterlockedCompareExchange(&g_savedState, 0, 0) != 0 &&
                 InterlockedCompareExchange(&g_userFullscreen, 0, 0) == 0 &&
                 InterlockedCompareExchange(&g_detaching, 0, 0) == 0) {
@@ -813,6 +855,15 @@ static LRESULT CALLBACK TargetWndProc(HWND hWnd, UINT uMsg, WPARAM wParam, LPARA
                     EnforceLayout(hWnd, false);
                 }
             }
+            return 0;
+        }
+        if (uMsg == WM_BC_SYNC) {
+            SyncActualState(hWnd);
+            return 0;
+        }
+        if (uMsg == WM_TIMER && wParam == BC_SYNC_TIMER_ID) {
+            KillTimer(hWnd, BC_SYNC_TIMER_ID);
+            SyncActualState(hWnd);   // 极域异步改完样式后的补同步
             return 0;
         }
         if (uMsg == WM_BC_TOGGLE_ESC) {
@@ -842,6 +893,21 @@ static LRESULT CALLBACK TargetWndProc(HWND hWnd, UINT uMsg, WPARAM wParam, LPARA
                 InterlockedCompareExchange(&g_detaching, 0, 0) != 0)
                 return 0;
             return DoToggle(hWnd);
+        }
+
+        // 1004 原生切换联动：极域自带的“全屏/还原”按钮（或工具包 1004 兜底）经过这里。
+        // 放行给极域处理完后立即 + 延迟各同步一次，让 DLL 内部状态跟随真实窗口状态，
+        // 并在原生窗口化后补做内容等比适配（否则内容显示不全）
+        if (uMsg == WM_COMMAND && LOWORD(wParam) == 1004 &&
+            InterlockedCompareExchange(&g_savedState, 0, 0) != 0 &&
+            InterlockedCompareExchange(&g_detaching, 0, 0) == 0) {
+            InterlockedExchange(&g_nativeToggleTick, (LONG)GetTickCount());
+            LRESULT r = orig ? CallWindowProcW(orig, hWnd, uMsg, wParam, lParam)
+                             : DefWindowProcW(hWnd, uMsg, wParam, lParam);
+            PostMessageW(hWnd, WM_BC_SYNC, 0, 0);
+            SetTimer(hWnd, BC_SYNC_TIMER_ID, 600, NULL);
+            BcLog(L"[1004] 原生切换放行并排队同步 hwnd=%p", hWnd);
+            return r;
         }
 
         if (uMsg == WM_SYSCOMMAND) {
@@ -1032,6 +1098,9 @@ static DWORD WINAPI WindowedLoopProc(LPVOID) {
 
         if (!IsWindowedNow(h)) {
             DWORD now = GetTickCount();
+            // 1004 原生切换宽限期：不把用户刚用原生按钮切出来的全屏抢回窗口化
+            DWORD nt = (DWORD)InterlockedCompareExchange(&g_nativeToggleTick, 0, 0);
+            if (nt && now - nt < 2000) continue;
             if (now - lastPost >= 250) {
                 lastPost = now;
                 PostMessageW(h, WM_BC_WINDOWIZE, 0, 0);
