@@ -45,6 +45,11 @@ void PayloadSetEnabled(int index, BOOL enabled);
 // 紧急自愈：卸载全部已注入 DLL + 关闭全部 hook
 void PayloadEmergencyReset(void);
 
+// 正常退出清理：把仍驻留在所有极域进程里的注入 DLL 全部卸载
+//（遍历全部 StudentMain.exe 进程 × 7 个模块，已加载才卸；BroadcastCtrl
+//  先走 BroadcastCtrl.Unload 自清理再 FreeLibrary）
+void PayloadCleanupOnExit(void);
+
 // 供 UI 层读取的只读项表
 const PAYLOAD_ITEM* PayloadItems(void);
 

@@ -1,5 +1,20 @@
 # 更新日志
 
+## 2026-12-31（深夜 2）· 正常退出自动卸载注入 DLL
+
+### 问题
+程序走正常退出流程后，已注入到极域进程里的 7 个 DLL 仍然驻留（之前只有手动取消勾选或「紧急复位」才会卸载）。
+
+### 改动
+- **工具包**：新增 `PayloadCleanupOnExit()`，在消息循环结束后统一调用（托盘 / 悬浮窗 / 退出对话框等所有退出路径都经 `PostQuitMessage` 汇聚到此处，只清理一次）。遍历全部 `StudentMain.exe` 进程 × 7 个模块，已加载才卸；`BroadcastCtrl.dll` 先发 `BroadcastCtrl.Unload` 让其在 UI 线程自清理（还原窗口 / 摘钩子）再 `FreeLibrary`。
+- **CIM2 / 浮冰客户端**：主窗口 `WM_DESTROY` 时调用新增的 `EjectAllInjectedDlls()`，卸载 `BroadcastCtrl.dll` / `HideCapture.dll` / `UnlockInput.dll` 后再退出。
+- 注入的日志逻辑不变；卸载失败（如极域已退出）不影响退出流程。
+
+### 验证
+- 端到端实测：启动靶场广播窗口 → 启动工具包（自动注入 7 DLL、广播被窗口化）→ 向工具包 UI 线程发 `WM_QUIT` 正常退出 → 退出后极域进程内 7 个 DLL 全部消失、极域存活、广播窗口恢复全屏置顶原状（10/10 PASS）。
+
+---
+
 ## 2026-12-31（深夜）· 焦点防抢占（UnlockInput v3 + BroadcastCtrl）
 
 ### 背景

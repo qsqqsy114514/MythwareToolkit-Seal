@@ -141,6 +141,7 @@ DLL 以 RCDATA 资源内嵌在工具包 EXE 中，运行时释放到 `%LOCALAPPD
 - **焦点防抢占**：广播窗口被窗口化 / 最小化后，极域还会在进程内反复调 `SetForegroundWindow` / `ShowWindow(SW_SHOW)` / 不带 `SWP_NOACTIVATE` 的 `SetWindowPos` 把焦点抢回来——已全部拦截或改写（窗口化/最小化状态拦截 `SetForegroundWindow`、激活型 `ShowWindow` 改为不激活显示、`SetWindowPos` 自动补 `SWP_NOACTIVATE`，最小化窗口不会被拉起）；用户切到全屏（Esc / 菜单）后放行，极域前台自己属正常行为。日志前缀 `[Focus]`。
 - **日志**：`%TEMP%\broadcast_ctrl_log.txt`，前缀 `[Adopt] [Windowed] [Fullscreen] [Layout] [Guard] [Menu] [Esc] [BlackGuard] [Unload]`。
 - **统一入口与卸载**：注册消息 `BroadcastCtrl.Toggle`（`1=窗口化 / 2=全屏 / 0=未接管`）；卸载前发 `BroadcastCtrl.Unload`，返回 `0x1234` 后再 `FreeLibrary`，窗口恢复极域原样、菜单与属性清除、模块真正卸载。
+- **正常退出自动清理**：程序退出（托盘 / 悬浮窗 / 退出对话框，所有路径）时会把仍驻留在极域进程里的全部注入 DLL 逐个卸载（BroadcastCtrl 先走 `BroadcastCtrl.Unload` 自清理还原窗口，再 `FreeLibrary`），极域恢复原生状态，不留后驻模块。
 - **工具包侧不再自带兜底**：原版「广播窗口化」是给广播窗口发 `WM_COMMAND 1004` 模拟点击极域自带按钮，会与 DLL 接管冲突，已彻底停用（`FallbackToggleBroadcast` 已删除）；DLL 未注入时点主界面开关只提示先勾选「广播窗口控制」。注入面板控件 2005 勾选/取消即注入/卸载。
 
 ---

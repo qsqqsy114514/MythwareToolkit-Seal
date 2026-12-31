@@ -7,6 +7,7 @@
 #include "floating.h"
 #include "ui.h"
 #include "payload_ui.h"
+#include "payload.h"
 #include "uia_topmost.h"
 #undef UNICODE
 #undef _UNICODE
@@ -684,5 +685,9 @@ int WINAPI WinMain(HINSTANCE hInstance, HINSTANCE hPrevInstance, LPSTR lpCmdLine
     LOG_INFO("Entering message loop");
 
     while (GetMessage(&msg, NULL, 0, 0) > 0) { if (!IsDialogMessage(hwnd, &msg)) { TranslateMessage(&msg); DispatchMessage(&msg); } }
+
+    // 正常退出清理：把仍驻留在极域进程里的注入 DLL 全部卸载（托盘/悬浮窗/退出
+    // 对话框等所有退出路径都经 PostQuitMessage 汇聚到这里，只清理一次）
+    PayloadCleanupOnExit();
     return msg.wParam;
 }

@@ -255,3 +255,33 @@ void PayloadEmergencyReset(void) {
     for (int i = 0; i < PAYLOAD_COUNT; i++) g_enabled[i] = g_items[i].defaultOn;
     LOG_INFO("PayloadEmergencyReset done");
 }
+
+// ── 正常退出清理 ────────────────────────────────────────────
+// 遍历全部极域进程（可能有多个 StudentMain.exe），把仍驻留的注入 DLL 全部卸载。
+void PayloadCleanupOnExit(void) {
+    const char* exeName = MythwareFilename ? MythwareFilename : "StudentMain.exe";
+    DWORD pids[32];
+    int n = 0;
+    HANDLE snap = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0);
+    if (snap != INVALID_HANDLE_VALUE) {
+        PROCESSENTRY32 pe = {sizeof(pe)};
+        if (Process32First(snap, &pe)) {
+            do {
+                if (n < 32 && _stricmp(pe.szExeFile, exeName) == 0)
+                    pids[n++] = pe.th32ProcessID;
+            } while (Process32Next(snap, &pe));
+        }
+        CloseHandle(snap);
+    }
+    if (n == 0) { LOG_INFO("CleanupOnExit: no Mythware process, nothing to do"); return; }
+    LOG_INFO("CleanupOnExit: %d Mythware process(es), unloading injected DLLs...", n);
+    int unloaded = 0;
+    for (int k = 0; k < n; k++) {
+        for (int i = 0; i < PAYLOAD_COUNT; i++) {
+            if (PayloadIsLoaded(pids[k], g_items[i].module) &&
+                UnloadDllNow(pids[k], g_items[i].module))
+                ++unloaded;
+        }
+    }
+    LOG_INFO("CleanupOnExit: done, unloaded=%d", unloaded);
+}
