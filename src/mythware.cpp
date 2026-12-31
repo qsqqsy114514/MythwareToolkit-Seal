@@ -1,5 +1,6 @@
 // mythware.cpp — 极域进程控制、广播窗口化、黑屏退出
 #include "globals.h"
+#include <tlhelp32.h>
 
 static constexpr LPCSTR sBdCst[2] = {"屏幕广播", " 窗口化屏幕"};
 
@@ -608,12 +609,15 @@ void BlackScreenTick() {
 }
 
 // 主线程处理 Esc 切换（由低级键盘钩子 PostMessage 过来，避免在钩子里做窗口操作）
+// 焦点在黑屏窗口上切它；焦点在别处（全局 Esc）切第一个跟踪的黑屏窗口
 void BlackScreenToggleForeground() {
+    int idx = -1;
     HWND fg = GetForegroundWindow();
-    if (!fg) return;
-    HWND root = GetAncestor(fg, GA_ROOT);
-    if (!root) root = fg;
-    int idx = FindBlackSlot(root);
+    if (fg) {
+        HWND root = GetAncestor(fg, GA_ROOT);
+        if (root) idx = FindBlackSlot(root);
+    }
+    if (idx < 0 && g_blackCount > 0 && IsWindow(g_blackWins[0].hwnd)) idx = 0;
     if (idx < 0) return;
     if (g_blackWins[idx].fullscreen) {
         ApplyBlackWindowed(idx, false);
@@ -627,6 +631,41 @@ void BlackScreenToggleForeground() {
 // Esc 切换由低级键盘钩子（真实按键）与 BroadcastCtrl DLL 的进程内黑屏保护配合完成：
 // 黑屏窗口自身永远不会被应用改回全屏/置顶（BroadcastCtrl 拦截其进程内的 SetWindowLong/SetWindowPos），
 // 按键 Esc 则在主线程切换到 全屏置顶 <-> 窗口化非置顶。
+//
+// 焦点互斥（避免同一次 Esc 双触发）：
+//   焦点在广播窗口 → BroadcastCtrl 的 Esc 逻辑管（它会吞键），黑屏钩子不重复触发；
+//   焦点在黑屏窗口 → 黑屏钩子管（吞键），BroadcastCtrl 也会按 SealBlackWindowed 属性让路；
+//   焦点在别处     → 广播已由 DLL 接管且广播窗口存在时 DLL 全局切换（不吞键），
+//                     否则由黑屏钩子全局切换第一个跟踪的黑屏窗口（不吞键）。
+
+// BroadcastCtrl.dll 是否已注入极域进程（2s 缓存，Esc 按键时才查，开销可忽略）
+static bool BroadcastCtrlLoadedInMythware() {
+    static DWORD s_lastCheck = 0;
+    static bool  s_cached = false;
+    DWORD now = GetTickCount();
+    if (s_lastCheck && now - s_lastCheck < 2000) return s_cached;
+    s_lastCheck = now;
+    s_cached = false;
+    DWORD pid = FindMythwarePid();
+    if (!pid) return false;
+    HANDLE snap = CreateToolhelp32Snapshot(TH32CS_SNAPMODULE, pid);
+    if (snap == INVALID_HANDLE_VALUE) return false;
+    MODULEENTRY32W me = { sizeof(me) };
+    if (Module32FirstW(snap, &me)) {
+        do {
+            wchar_t low[MAX_MODULE_NAME32 + 1];
+            int i = 0;
+            for (; me.szModule[i] && i < MAX_MODULE_NAME32; i++)
+                low[i] = (me.szModule[i] >= L'A' && me.szModule[i] <= L'Z')
+                             ? me.szModule[i] + 32 : me.szModule[i];
+            low[i] = 0;
+            if (wcsstr(low, L"broadcastctrl") != NULL) { s_cached = true; break; }
+        } while (Module32NextW(snap, &me));
+    }
+    CloseHandle(snap);
+    return s_cached;
+}
+
 static LRESULT CALLBACK BlackScreenKbProc(int nCode, WPARAM wParam, LPARAM lParam) {
     if (nCode == HC_ACTION) {
         if (wParam == WM_KEYDOWN || wParam == WM_SYSKEYDOWN) {
@@ -641,6 +680,17 @@ static LRESULT CALLBACK BlackScreenKbProc(int nCode, WPARAM wParam, LPARAM lPara
                             PostMessageW(hwnd, WM_APP_BLACK_ESC, 0, 0);
                     }
                     return 1;   // 吞掉 Esc，避免黑屏窗口自己收到后直接退出
+                }
+                // 全局 Esc：焦点不在黑屏窗口上也能切换（不吞键，当前焦点程序照常收到 Esc）
+                bool broadcastOwns = (root && GetPropW(root, L"HiddenMenuAdded")) ||
+                                     (BroadcastCtrlLoadedInMythware() && hBdCst && IsWindow(hBdCst));
+                if (!broadcastOwns && g_blackCount > 0 && IsWindow(g_blackWins[0].hwnd)) {
+                    if (!g_blackEscDown) {
+                        g_blackEscDown = true;
+                        if (hwnd && IsWindow(hwnd))
+                            PostMessageW(hwnd, WM_APP_BLACK_ESC, 0, 0);
+                    }
+                    // 不 return 1：让 Esc 继续传给焦点窗口
                 }
             }
         } else if (wParam == WM_KEYUP || wParam == WM_SYSKEYUP) {

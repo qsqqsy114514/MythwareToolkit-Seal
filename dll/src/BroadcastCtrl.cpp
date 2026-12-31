@@ -1135,6 +1135,15 @@ static LRESULT CALLBACK LlKbProc(int nCode, WPARAM wParam, LPARAM lParam) {
                         }
                         return 1;   // 吞掉，避免极域自己把 Esc 当退出广播/黑屏
                     }
+                    // 全局 Esc：焦点不在广播窗口上也能切换。
+                    // 不吞键（当前焦点程序照常收到 Esc）；焦点在黑屏窗口上时让路给
+                    // 工具包的黑屏 Esc 逻辑（靠 SealBlackWindowed 属性识别），避免一次按键双触发
+                    if (root && GetPropW(root, L"SealBlackWindowed") != NULL) {
+                        // 黑屏窗口前台：广播不响应，键照常传递
+                    } else if (!g_escHeld) {
+                        g_escHeld = true;
+                        PostMessageW(h, WM_BC_TOGGLE_ESC, 0, 0);
+                    }
                 }
             } else if (wParam == WM_KEYUP || wParam == WM_SYSKEYUP) {
                 g_escHeld = false;
